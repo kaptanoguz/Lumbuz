@@ -361,7 +361,7 @@ function renderKids() {
   const sky = KIDS_EMOJI.map((e, i) => `<span style="left:${(i * 7.3 + 3) % 96}%;top:${(i * 37 + 11) % 88}%;--d:${5 + i % 4}s;--w:${i * .4}s">${e}</span>`).join('');
   const title = [...'Kids Zone'].map((ch, i) => ch === ' ' ? '<i class="sp"></i>' : `<span style="--i:${i}">${ch}</span>`).join('');
   let html = `<div class="kids"><div class="kids-sky" aria-hidden="true">${sky}</div>
-    <header class="kids-hero">
+    <header class="kids-hero">${kidsScene()}
       <h1 class="kids-title" aria-label="Kids Zone">${title}</h1>
       <p>Çizgi filmler, animasyonlar ve aile filmleri burada! ${movies.length + series.length} macera seni bekliyor.</p>
       ${movies.length ? '<button class="kids-surprise" data-action="kids-surprise">🎲 Sürpriz Film!</button>' : ''}
@@ -378,6 +378,48 @@ function renderKids() {
   if (!movies.length && !series.length) html += emptyState('Henüz çocuk filmi yok', 'Animasyon ve aile filmleri eklendikçe burada görünecek.');
   $('#view').innerHTML = html + '</div></div>';
   wireRails($('#view'));
+}
+
+// Sunset sky behind the Kids Zone title: rainbow, twinkling stars, drifting clouds, a hot-air balloon and hills with a castle.
+// Static SVG plus a few transform/opacity animations, so it stays light on TV browsers.
+function kidsScene() {
+  const cloud = '<svg viewBox="0 0 200 100"><circle cx="58" cy="62" r="30"/><circle cx="98" cy="44" r="38"/><circle cx="142" cy="60" r="30"/><rect x="28" y="58" width="146" height="34" rx="17"/></svg>';
+  const clouds = [[12, 150, 1, 70, 0], [38, 90, .55, 95, -40], [24, 230, .8, 80, -22], [8, 300, .45, 110, -70]]
+    .map(([top, w, o, d, w0]) => `<i class="kids-cloud" style="top:${top}%;width:${w}px;opacity:${o};--d:${d}s;--w:${w0}s">${cloud}</i>`).join('');
+  const stars = Array.from({ length: 16 }, (_, i) =>
+    `<i class="kids-star" style="left:${(i * 23.7 + 5) % 97}%;top:${(i * 13.3 + 4) % 44}%;--d:${2 + i % 3}s;--w:${(i * .37) % 3}s;font-size:${8 + i % 4 * 4}px">✦</i>`).join('');
+  const rainbow = ['#ff5fa2', '#ffb627', '#ffe066', '#3ddc97', '#4cc9f0', '#9b5de5']
+    .map((c, i) => `<circle cx="300" cy="300" r="${270 - i * 20}" stroke="${c}"/>`).join('');
+  const flowers = Array.from({ length: 22 }, (_, i) =>
+    `<circle cx="${(i * 67 + 20) % 1440}" cy="${516 + (i * 29) % 40}" r="${3 + i % 3}" fill="${['#ff5fa2', '#ffb627', '#3ddc97', '#4cc9f0', '#fff'][i % 5]}"/>`).join('');
+  const trees = [[120, 470, 22], [162, 476, 16], [520, 488, 18], [1180, 470, 24], [1226, 478, 17], [1330, 466, 20]]
+    .map(([x, y, w]) => `<rect x="${x - 3}" y="${y - 4}" width="6" height="18" fill="#2a1a5e"/><path d="M${x} ${y - w * 2.6}L${x + w * .75} ${y - w * 1.1}H${x - w * .75}ZM${x} ${y - w * 1.9}L${x + w} ${y}H${x - w}Z" fill="#1f8a78"/><path d="M${x} ${y - w * 2.6}L${x - w * .75} ${y - w * 1.1}H${x}ZM${x} ${y - w * 1.9}L${x - w} ${y}H${x}Z" fill="#3ddc97" opacity=".35"/>`).join('');
+  return `<div class="kids-scene" aria-hidden="true">
+    <div class="kids-stars">${stars}<i class="kids-shoot"></i></div>
+    <svg class="kids-rainbow" viewBox="0 0 600 300" fill="none" stroke-width="16" stroke-linecap="round">${rainbow}</svg>
+    ${clouds}
+    <svg class="kids-balloon" viewBox="0 0 100 150">
+      <defs><clipPath id="kb-clip"><path d="M50 2C78 2 98 24 98 52 98 80 70 96 60 112H40C30 96 2 80 2 52 2 24 22 2 50 2Z"/></clipPath></defs>
+      <g clip-path="url(#kb-clip)"><rect width="100" height="120" fill="#ff5fa2"/><rect x="17" width="16" height="120" fill="#ffb627"/>
+        <rect x="42" width="16" height="120" fill="#4cc9f0"/><rect x="67" width="16" height="120" fill="#3ddc97"/>
+        <ellipse cx="34" cy="34" rx="14" ry="22" fill="#fff" opacity=".25"/></g>
+      <path d="M40 112l4 18M60 112l-4 18" stroke="#3b2a1a" stroke-width="2"/><rect x="40" y="128" width="20" height="16" rx="3" fill="#a8642a"/><rect x="40" y="128" width="20" height="4" fill="#7a4518"/>
+    </svg>
+    <svg class="kids-hills" viewBox="0 220 1440 340" preserveAspectRatio="xMidYMax slice">
+      <defs><radialGradient id="kh-sun"><stop offset="0" stop-color="#fff3b0"/><stop offset=".55" stop-color="#ffc94d"/><stop offset="1" stop-color="#ff8a5c"/></radialGradient>
+        <radialGradient id="kh-glow"><stop offset="0" stop-color="#ffb36b" stop-opacity=".55"/><stop offset="1" stop-color="#ffb36b" stop-opacity="0"/></radialGradient></defs>
+      <circle cx="1010" cy="430" r="230" fill="url(#kh-glow)"/><circle cx="1010" cy="430" r="78" fill="url(#kh-sun)"/>
+      <path d="M0 430C160 380 300 360 460 392S760 440 900 404 1220 352 1440 396V560H0Z" fill="#7a3a9e"/>
+      <g fill="#5a2a86"><rect x="300" y="318" width="80" height="70"/><rect x="290" y="300" width="22" height="88"/><rect x="368" y="300" width="22" height="88"/>
+        <rect x="326" y="282" width="28" height="60"/><path d="M286 300l15-26 15 26zM364 300l15-26 15 26zM322 282l18-34 18 34z"/></g>
+      <g fill="#ffd166" opacity=".85"><rect x="336" y="300" width="8" height="12" rx="4"/><rect x="297" y="322" width="7" height="10" rx="3.5"/><rect x="375" y="322" width="7" height="10" rx="3.5"/></g>
+      <path d="M340 248v-22l16 6-16 6" fill="#ff5fa2" stroke="#5a2a86" stroke-width="2"/>
+      <path d="M0 470C200 420 380 430 560 462S900 480 1080 446 1320 420 1440 440V560H0Z" fill="#3c2588"/>
+      ${trees}
+      <path d="M0 512C240 478 480 492 720 514S1200 524 1440 494V560H0Z" fill="#171450"/>
+      ${flowers}
+    </svg>
+  </div>`;
 }
 
 function kidsSurprise() {
@@ -745,6 +787,8 @@ const HLS_CLIENT = Math.random().toString(36).slice(2) + Date.now().toString(36)
 // LG webOS can't take the progressive stream (unknown length, chunked): it plays the segmented HLS instead, like Apple.
 // Some webOS 4.x browsers only say "NetCast" in their user agent.
 const WEBOS = /Web0S|webOS|NetCast/i.test(UA);
+// Bigger, lit-up menu targets for the TV remote; ?tv forces it for testing on a computer.
+document.documentElement.classList.toggle('tv', WEBOS || /[?&]tv\b/.test(location.search));
 const streamMode = () => APPLE || WEBOS ? 'hls' : 'stream';
 
 function pTime() { const v = V(); return P.mode !== 'direct' ? P.offset + (v.currentTime || 0) : (v.currentTime || 0); }

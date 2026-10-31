@@ -51,19 +51,27 @@ a { color: inherit; text-decoration: none; }
   transition: background .35s var(--ease), box-shadow .35s var(--ease);
 }
 .nav.solid { background: rgba(11, 11, 15, .88); backdrop-filter: saturate(160%) blur(18px); -webkit-backdrop-filter: saturate(160%) blur(18px); box-shadow: 0 1px 0 var(--line); }
-.brand { margin-right: 36px; flex-shrink: 0; font-weight: 900; font-size: 26px; letter-spacing: .06em; color: var(--accent); text-shadow: 0 2px 18px rgba(229,32,46,.35); white-space: nowrap; }
+.brand { margin-right: 23px; flex-shrink: 0; font-weight: 900; font-size: 26px; letter-spacing: .06em; color: var(--accent); text-shadow: 0 2px 18px rgba(229,32,46,.35); white-space: nowrap; }
 .brand span { color: #fff; font-weight: 300; margin-left: 2px; font-size: .7em; letter-spacing: 0; opacity: .7; }
 .tabs { display: flex; }
-.tab + .tab { margin-left: 26px; }
-.tab { white-space: nowrap; color: #d4d4d8; font-weight: 500; font-size: 15px; position: relative; padding: 6px 0; transition: color .2s; }
+/* the padding is the click area (it also makes the spacing between tabs), so a TV pointer has a big target */
+.tab { white-space: nowrap; color: #d4d4d8; font-weight: 500; font-size: 15px; position: relative; padding: 12px 13px; transition: color .2s, background .2s; }
 .tab:hover { color: #fff; }
 .tab.active { color: #fff; font-weight: 700; }
-.tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -2px; height: 2px; border-radius: 2px; background: var(--accent); }
+.tab.active::after { content: ""; position: absolute; left: 13px; right: 13px; bottom: 4px; height: 2px; border-radius: 2px; background: var(--accent); }
 .nav-actions { margin-left: auto; padding-left: 12px; display: flex; align-items: center; }
 .nav-actions > * + * { margin-left: 6px; }
 .icon-btn { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #e4e4e7; transition: background .2s, color .2s, transform .2s; }
 .icon-btn:hover { background: rgba(255,255,255,.1); color: #fff; }
 .icon-btn:active { transform: scale(.94); }
+/* LG webOS TVs (html.tv): the Magic Remote pointer and arrow keys need big, clearly lit targets */
+.tv .tab { font-size: 16px; padding: 11px 15px; border-radius: 999px; }
+.tv .tab.active::after { left: 15px; right: 15px; bottom: 3px; }
+.tv .tab:hover, .tv .tab:focus { background: rgba(255, 255, 255, .18); color: #fff; outline: none; }
+.tv .icon-btn { width: 52px; height: 52px; }
+.tv .icon-btn:hover, .tv .icon-btn:focus { background: rgba(255, 255, 255, .2); box-shadow: 0 0 0 2px rgba(255, 255, 255, .7); outline: none; }
+.tv .tabs a:focus, .tv a:focus, .tv button:focus { outline: 3px solid #fff; outline-offset: 2px; }
+.tv .tabs a.tab:focus { outline: none; box-shadow: 0 0 0 2px #fff; }
 
 .tabbar { display: none; }
 
@@ -477,7 +485,7 @@ main { min-height: 100vh; }
 
 /* ---------------------------------------------------------------- responsive */
 @media (max-width: 1400px) { .rail { --n: 6; } .rail.wide { --n: 4; } }
-@media (max-width: 1150px) { .brand { margin-right: 24px; } .tab { font-size: 14px; } .tab + .tab { margin-left: 16px; } }
+@media (max-width: 1150px) { .brand { margin-right: 16px; } .tab { font-size: 14px; padding: 12px 8px; } .tab.active::after { left: 8px; right: 8px; } }
 @media (max-width: 1100px) { .rail { --n: 5; } .rail.wide { --n: 3; } .d-grid { grid-template-columns: 1fr; gap: 20px; } }
 @media (max-width: 860px) {
   :root { --nav-h: 56px; }
@@ -570,10 +578,12 @@ main { min-height: 100vh; }
   position: relative; min-height: 100vh; overflow: hidden;
   font-family: ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", "Quicksand", "Comic Sans MS", var(--font);
   background:
-    radial-gradient(1100px 560px at 8% -8%, rgba(76, 201, 240, .38), transparent 60%),
-    radial-gradient(900px 520px at 100% 0%, rgba(155, 93, 229, .42), transparent 60%),
-    radial-gradient(900px 700px at 50% 115%, rgba(255, 95, 162, .26), transparent 60%),
-    linear-gradient(180deg, #1d1650 0%, #141344 45%, #0f1733 100%);
+    radial-gradient(circle, rgba(255, 255, 255, .06) 2px, transparent 2.6px) 0 0 / 38px 38px,
+    radial-gradient(circle, rgba(255, 182, 39, .07) 1.6px, transparent 2.2px) 19px 19px / 38px 38px,
+    radial-gradient(900px 600px at 0% 40%, rgba(76, 201, 240, .16), transparent 60%),
+    radial-gradient(900px 600px at 100% 65%, rgba(155, 93, 229, .2), transparent 60%),
+    radial-gradient(900px 700px at 50% 110%, rgba(255, 95, 162, .18), transparent 60%),
+    linear-gradient(180deg, #171450 0%, #141344 45%, #0f1733 100%);
 }
 .kids-sky { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
 .kids-sky span {
@@ -581,7 +591,41 @@ main { min-height: 100vh; }
   animation: kids-float var(--d) ease-in-out var(--w) infinite alternate;
 }
 @keyframes kids-float { from { transform: translateY(0) rotate(-8deg); } to { transform: translateY(-22px) rotate(8deg); } }
-.kids-hero { position: relative; z-index: 1; padding: calc(var(--nav-h) + 34px) var(--gutter) 26px; text-align: center; }
+.kids-hero {
+  position: relative; z-index: 1; overflow: hidden; text-align: center;
+  padding: calc(var(--nav-h) + 34px) var(--gutter) clamp(120px, 13vw, 190px);
+  background: linear-gradient(180deg, #0f0a36 0%, #24166c 32%, #55289a 58%, #b24d9e 80%, #ff8f6e 100%);
+}
+.kids-hero > :not(.kids-scene) { position: relative; z-index: 2; }
+.kids-scene { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 0; pointer-events: none; }
+.kids-stars { position: absolute; top: 0; right: 0; height: 60%; left: 0; }
+.kids-star { position: absolute; color: #fff7d6; font-style: normal; line-height: 1; text-shadow: 0 0 8px rgba(255, 240, 180, .9);
+  animation: kids-twinkle var(--d) ease-in-out var(--w) infinite alternate; }
+@keyframes kids-twinkle { from { opacity: .15; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
+.kids-shoot {
+  position: absolute; top: 12%; left: 8%; width: 140px; height: 2px; border-radius: 2px; opacity: 0;
+  background: linear-gradient(90deg, transparent, #fff); transform: rotate(18deg);
+  animation: kids-shoot 9s linear 2s infinite;
+}
+@keyframes kids-shoot {
+  0%, 88% { opacity: 0; transform: rotate(18deg) translateX(0); }
+  90% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(18deg) translateX(520px); }
+}
+.kids-rainbow {
+  position: absolute; left: 50%; top: calc(var(--nav-h) - 4px); width: min(820px, 96vw); margin-left: max(-410px, -48vw);
+  opacity: .42; filter: drop-shadow(0 0 18px rgba(255, 255, 255, .25));
+}
+.kids-cloud { position: absolute; left: 0; display: block; max-width: 30vw; fill: #fff; animation: kids-drift var(--d) linear var(--w) infinite; }
+.kids-cloud svg { display: block; width: 100%; height: auto; filter: drop-shadow(0 8px 14px rgba(40, 10, 80, .35)); }
+@keyframes kids-drift { from { transform: translateX(-320px); } to { transform: translateX(calc(100vw + 40px)); } }
+.kids-balloon {
+  position: absolute; right: 9%; top: calc(var(--nav-h) + 40px); width: clamp(56px, 6vw, 92px);
+  filter: drop-shadow(0 12px 18px rgba(30, 8, 70, .45)); animation: kids-bob 6s ease-in-out infinite alternate;
+}
+@keyframes kids-bob { from { transform: translate(0, 0) rotate(-4deg); } to { transform: translate(-26px, 22px) rotate(4deg); } }
+.kids-hills { position: absolute; left: 0; bottom: -1px; width: 100%; height: clamp(180px, 23.6vw, 340px); }
+body.locked .kids *, body.locked .kids *::before { animation-play-state: paused; }
 .kids-title { margin: 0; font-size: clamp(48px, 8vw, 108px); font-weight: 900; line-height: 1.05; letter-spacing: .02em; }
 .kids-title span {
   display: inline-block; color: var(--c, var(--k4)); text-shadow: 0 5px 0 rgba(0, 0, 0, .28), 0 12px 30px rgba(0, 0, 0, .35);
@@ -594,7 +638,7 @@ main { min-height: 100vh; }
 .kids-title span:nth-of-type(5n) { --c: var(--k5); }
 .kids-title .sp { display: inline-block; width: .32em; }
 @keyframes kids-bounce { 0%, 55%, 100% { transform: translateY(0) rotate(0); } 28% { transform: translateY(-16px) rotate(-5deg); } }
-.kids-hero p { margin: 14px auto 22px; max-width: 620px; font-size: clamp(15px, 1.5vw, 20px); font-weight: 800; color: #fff; opacity: .92; }
+.kids-hero p { margin: 14px auto 22px; max-width: 620px; font-size: clamp(15px, 1.5vw, 20px); font-weight: 800; color: #fff; text-shadow: 0 2px 0 rgba(40, 12, 90, .55), 0 0 18px rgba(40, 12, 90, .8); }
 .kids-surprise {
   font: inherit; font-size: 19px; font-weight: 900; color: #23124a; padding: 14px 30px; border-radius: 999px;
   background: linear-gradient(135deg, var(--k2), var(--k1)); box-shadow: 0 6px 0 #b83370, 0 16px 34px rgba(255, 95, 162, .45);
@@ -636,6 +680,8 @@ main { min-height: 100vh; }
   .tabbar { grid-template-columns: repeat(6, 1fr); }
   .kids-hero { padding-top: calc(var(--nav-h) + 22px); }
   .kids-sky span { font-size: 22px; opacity: .4; }
+  .kids-hero { padding-bottom: 110px; }
+  .kids-balloon { right: 5%; top: auto; bottom: 120px; width: 40px; }
   .kids .card .art { border-radius: 14px; border-width: 2px; }
 }
 
