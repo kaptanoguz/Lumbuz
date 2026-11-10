@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from flask import Flask, Response, abort, g, jsonify, render_template, request, send_file
 
-from . import clipmeta, clips, downloads, iptv, library, livetv, media, metadata, online, state, subtitles
+from . import clipmeta, clips, downloads, iptv, library, livetv, media, metadata, online, state, subsync, subtitles
 from .config import BASE_DIR, ONLINE_EMBED, POSTERS_DIR
 from .db import LOCAL_VIEWER, library_dirs, load_settings, save_settings, session
 from .names import EXTRA_BASE, extra_title, fold, sequel_key
@@ -575,7 +575,15 @@ def play(kind, iid):
     if request.args.get('mode') != 'stream' and audio == 0 and media.probe(path)['direct']:
         mime = 'video/webm' if path.lower().endswith('.webm') else 'video/mp4'
         return send_file(path, mimetype=mime, conditional=True)
-    return media.stream(path, request.args.get('t', 0, type=float), audio)
+    return media.stream(path, max(0.0, request.args.get('t', 0, type=float)), audio)
+
+
+@app.route('/api/seek/<kind>/<int:iid>')
+def api_seek(kind, iid):
+    """The time a stream asked to start at `t` really starts at (the keyframe before it), so the player's clock and
+    subtitles line up with the picture."""
+    path = media_path(kind, iid)
+    return jsonify({'start': media.seek_point(path, max(0.0, request.args.get('t', 0, type=float)))})
 
 
 def _download_name(kind, iid, path):
@@ -635,11 +643,11 @@ def download(kind, iid):
 @app.route('/api/hls/<kind>/<int:iid>')
 def api_hls(kind, iid):
     path = media_path(kind, iid)
-    sid = media.hls_start(path, max(0.0, request.args.get('t', 0, type=float)), request.args.get('a', 0, type=int),
-                          request.args.get('c', '')[:64])
+    t = max(0.0, request.args.get('t', 0, type=float))
+    sid = media.hls_start(path, t, request.args.get('a', 0, type=int), request.args.get('c', '')[:64])
     if not sid:
         abort(503)
-    return jsonify({'url': f'/hls/{sid}/index.m3u8'})
+    return jsonify({'url': f'/hls/{sid}/index.m3u8', 'start': media.seek_point(path, t)})
 
 
 @app.route('/api/hls/stop', methods=['POST'])
@@ -723,6 +731,23 @@ def sub_auto(kind, iid):
     if not found:
         return '', 204
     return app.response_class(found[0], mimetype='text/vtt')
+
+
+# Lines a subtitle up with the film's sound (see subsync.py). The first subtitle for a video takes about a minute,
+# so this only starts the job; the player asks for the result every few seconds.
+@app.route('/api/subs/align/<kind>/<int:iid>', methods=['POST'])
+def subs_align(kind, iid):
+    path = media_path(kind, iid)
+    text = (request.get_json(force=True, silent=True) or {}).get('text') or ''
+    if len(text) > 2_000_000:
+        abort(413)
+    key, st = subsync.request(path, max(0, request.args.get('a', 0, type=int)), text)
+    return jsonify({'key': key, **st})
+
+
+@app.route('/api/subs/align/status/<key>')
+def subs_align_status(key):
+    return jsonify(subsync.status(key))
 
 
 @app.route('/api/subs/download', methods=['POST'])
