@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -26,10 +27,24 @@ def poster_file(poster_value):
     return p if os.path.exists(p) else None
 
 
-def is_movie_file(name):
+SERIES_INDICATOR_RE = re.compile(
+    r'([Ss]\d+\s*[Ee][Pp]?\s*\d+'
+    r'|\b\d{1,2}[xX]\d{1,3}\b'
+    r'|\b\d+\s*\.?\s*(?:sezon|season)\b'
+    r'|\b(?:sezon|season)\s*\.?\s*\d+\b'
+    r'|\bS\d{2}\b'
+    r'|\b\d+\s*\.?\s*sezon\s*.*?b[oö]l[uü]m\s*\d+'
+    r')',
+    re.I
+)
+
+
+def is_movie_file(name, full_path=None):
     if name.startswith('._') or not name.lower().endswith(VIDEO_EXTS):
         return False
-    if re.search(r'[Ss]\d+[Ee]\d+', name):
+    if SERIES_INDICATOR_RE.search(name):
+        return False
+    if full_path and SERIES_INDICATOR_RE.search(full_path):
         return False
     if name.upper() == 'VIDEO_TS.VOB':
         return False
@@ -67,7 +82,92 @@ def _under(path, roots):
     return any(path == r or path.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
 
 
+def organize_series_in_movies(settings):
+    """Detects any TV series folders accidentally placed in movies folders and moves them to the series directory."""
+    movie_dirs = library_dirs(settings, 'movie')
+    series_dirs = library_dirs(settings, 'series')
+    moved_any = False
+
+    for movie_dir in movie_dirs:
+        if not os.path.isdir(movie_dir):
+            continue
+        matching_series_dir = movie_dir.replace('Filmler', 'Diziler')
+        if matching_series_dir not in series_dirs or not os.path.isdir(matching_series_dir):
+            continue
+
+        try:
+            entries = os.listdir(movie_dir)
+        except OSError:
+            continue
+
+        for entry in entries:
+            folder_path = os.path.join(movie_dir, entry)
+            if not os.path.isdir(folder_path):
+                continue
+
+            sm = (re.search(r'\b[Ss](\d{1,2})\b', entry) or
+                  re.search(r'[Ss]eason\s*(\d+)', entry, re.I) or
+                  re.search(r'[Ss]ezon\s*(\d+)', entry, re.I))
+
+            series_files = 0
+            total_files = 0
+            for root, _, files in os.walk(folder_path):
+                for f in files:
+                    if f.lower().endswith(VIDEO_EXTS) and not f.startswith('._'):
+                        total_files += 1
+                        if SERIES_INDICATOR_RE.search(f):
+                            series_files += 1
+
+            if sm:
+                is_series = True
+            elif series_files >= 2 and total_files >= 2:
+                is_series = True
+            else:
+                is_series = False
+
+            if is_series:
+                if sm:
+                    season_num = int(sm.group(1))
+                    clean_name = entry
+                    clean_name = re.sub(r'\b[Ss]\d{1,2}\b', '', clean_name)
+                    clean_name = re.sub(r'[Ss]eason\s*\d+', '', clean_name, flags=re.I)
+                    clean_name = re.sub(r'[Ss]ezon\s*\d+', '', clean_name, flags=re.I)
+                    clean_name = re.sub(r'\(\s*\d{4}\s*\)', '', clean_name)
+                    clean_name = re.sub(r'\[.*?\]', '', clean_name)
+                    clean_name = clean_name.strip(' .-_')
+                    dest_series_dir = os.path.join(matching_series_dir, clean_name, f'Season {season_num}')
+                else:
+                    clean_name = clean_series_name(entry)
+                    dest_series_dir = os.path.join(matching_series_dir, clean_name)
+
+                print(f"[Auto-Organize] Yanlış yerdeki dizi taşınıyor: {folder_path} -> {dest_series_dir}")
+                try:
+                    os.makedirs(os.path.dirname(dest_series_dir), exist_ok=True)
+                    if '/srv/lumbuz/Drive/' in folder_path:
+                        rel_src = os.path.relpath(folder_path, '/srv/lumbuz/Drive')
+                        rel_dst = os.path.relpath(dest_series_dir, '/srv/lumbuz/Drive')
+                        subprocess.run([
+                            'rclone', 'move',
+                            f'lumbuzdrive:Lumbuz/{rel_src}',
+                            f'lumbuzdrive:Lumbuz/{rel_dst}',
+                            '--config', '/etc/lumbuz/rclone-drive.conf'
+                        ], check=True)
+                    else:
+                        shutil.move(folder_path, dest_series_dir)
+                    moved_any = True
+                except Exception as ex:
+                    print(f"[Auto-Organize] Taşıma hatası: {ex}")
+
+    if moved_any:
+        time.sleep(1)
+
+
 def _scan(settings):
+    try:
+        organize_series_in_movies(settings)
+    except Exception as e:
+        print(f"[Auto-Organize] Hata: {e}")
+
     movie_dirs, series_dirs = library_dirs(settings, 'movie'), library_dirs(settings, 'series')
     # A folder that is missing or empty (a drive that isn't plugged in) keeps its titles until it is back.
     # Titles from a folder that was taken out of the list are removed.
@@ -80,9 +180,9 @@ def _scan(settings):
             n = 0
             for root, _, files in os.walk(movie_dir):
                 for f in files:
-                    if not is_movie_file(f):
-                        continue
                     path = os.path.join(root, f)
+                    if not is_movie_file(f, path):
+                        continue
                     n += 1
                     if path in found:
                         continue

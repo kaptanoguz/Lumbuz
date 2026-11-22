@@ -12,14 +12,14 @@ TITLE_JUNK = re.compile(
 SEARCH_JUNK = [
     r'film\s*izle.*', r'türkçe\s*dublaj.*', r'türkçe\s*altyazı.*', r'turkce\s*dublaj.*', r'full\s*hd.*',
     r'hd\s*film.*', r'diziyo.*', r'dizimag.*', r'1080p.*', r'720p.*', r'bluray.*', r'web-dl.*', r'dvdrip.*',
-    r'x264.*', r'x265.*', r'set\s*film.*', r'\bizle\b.*',
+    r'x264.*', r'x265.*', r'set\s*film.*', r'\bizle\b.*', r'\bfilmi?$',
 ]
 
 
 def clean_display_title(name):
     cleaned = TITLE_JUNK.sub('', name or '')
     cleaned = re.sub(r'\s+', ' ', cleaned).strip(' ,-–._')
-    cleaned = re.sub(r'\s+Full$', '', cleaned, flags=re.I)
+    cleaned = re.sub(r'\s+(Full|film|filmi)$', '', cleaned, flags=re.I)
     return cleaned if len(cleaned) >= 2 else (name or '').strip()
 
 
@@ -102,7 +102,8 @@ def parse_season_episode(rel_path):
         if m:
             season = int(m.group(1))
             break
-    m = re.search(r'[Ss](\d+)\s*[Ee][Pp]?\s*(\d+)', filename, re.I)
+    m = (re.search(r'[Ss](\d+)\s*[Ee][Pp]?\s*(\d+)', filename, re.I) or
+         re.search(r'\b(\d{1,2})[xX](\d{1,3})\b', filename))
     if m:
         season, episode = int(m.group(1)), int(m.group(2))
     else:
@@ -175,3 +176,11 @@ def sequel_key(title):
         return None
     num = m.group(2).lower()
     return base, ROMAN.get(num, int(num) if num.isdigit() else 0)
+
+
+def series_year(folder_name):
+    m = re.search(r'[\(\[\.\s](19\d{2}|20\d{2})[\)\]\.\s]', folder_name or '')
+    if m:
+        return m.group(1)
+    m = re.search(r'\b(19\d{2}|20\d{2})\b', folder_name or '')
+    return m.group(1) if m else ''
