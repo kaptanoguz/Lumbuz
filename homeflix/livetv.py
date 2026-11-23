@@ -56,8 +56,8 @@ CHANNELS = [
     ('CNBCe.tr', 'CNBC-e', 'haber', 'HD', ['https://hnpsechtsc.turknet.ercdn.net/xpnvudnlsv/cnbc-e/cnbc-e.m3u8']),
     ('TBMMTV.tr', 'TBMM TV', 'haber', '720p', ['https://meclistv-live.ercdn.net/meclistv/meclistv.m3u8']),
 
-    ('TRTSpor.tr', 'TRT Spor', 'spor', 'HD', ['https://tv-trtspor1.medya.trt.com.tr/master.m3u8',
-                                              'https://trt.daioncdn.net/trtspor/master.m3u8?app=web']),
+    ('TRTSpor.tr', 'TRT Spor', 'spor', 'HD', ['https://trt.daioncdn.net/trtspor/master.m3u8?app=web',
+                                              'https://tv-trtspor1.medya.trt.com.tr/master.m3u8']),
     ('TRTSporYildiz.tr', 'TRT Spor Yıldız', 'spor', '1440p', ['https://trt.daioncdn.net/trtspor-yildiz/master.m3u8?app=web&platform=trtspor'], 'tr'),
     ('ASpor.tr', 'A Spor', 'spor', '1080p', ['https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8']),
     ('HTSporTV.tr', 'HT Spor', 'spor', '1080p', ['https://ciner.daioncdn.net/ht-spor/ht-spor.m3u8?app=web']),
@@ -69,7 +69,8 @@ CHANNELS = [
     ('WWE.us', 'WWE', 'spor', 'HD', ['yt:UCJ5v_MCY6GNUBTO8-D3XoAg']),
     ('UFC.us', 'UFC', 'spor', 'HD', ['yt:UCvgfXK4nTYKudb0rFR6noLA']),
 
-    ('TRTBelgesel.tr', 'TRT Belgesel', 'belgesel', '720p', ['https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8']),
+    ('TRTBelgesel.tr', 'TRT Belgesel', 'belgesel', '720p', ['https://tv-trtbelgesel-dai.medya.trt.com.tr/master.m3u8',
+                                                            'https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8']),
     ('NASATV.us', 'NASA TV', 'belgesel', 'HD', ['yt:UCLA_DiR1FfKNvjuUpBHmylQ']),
     ('DWDocumentary.de', 'DW Documentary', 'belgesel', 'HD', ['yt:UCW39zufHfsuGgpLviKh297Q#uploads']),
     ('FreeDocumentary.de', 'Free Documentary', 'belgesel', 'HD', ['yt:UCijcd0GR0fkxCAZwkiuWqtQ#uploads']),
@@ -83,7 +84,9 @@ CHANNELS = [
     ('NHKWorldJapan.jp', 'NHK World', 'belgesel', '1080p', ['https://masterpl.hls.nhkworld.jp/hls/w/live/smarttv.m3u8',
                                                              'https://media-tyo.hls.nhkworld.jp/hls/w/live/master.m3u8']),
 
-    ('TRTCocuk.tr', 'TRT Çocuk', 'cocuk', '1440p', ['https://tv-trtcocuk.medya.trt.com.tr/master.m3u8']),
+    ('TRTCocuk.tr', 'TRT Çocuk', 'cocuk', '1440p', ['https://tv-trtcocuk.medya.trt.com.tr/master.m3u8?app=web',
+                                                    'https://tv-trtcocuk.medya.trt.com.tr/master_720.m3u8',
+                                                    'https://tv-trtcocuk.medya.trt.com.tr/master.m3u8']),
     ('MinikaCocuk.tr', 'Minika Çocuk', 'cocuk', '720p', ['https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/minikago_cocuk/minikago_cocuk.m3u8']),
     ('MinikaGo.tr', 'Minika Go', 'cocuk', '720p', ['https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/minikago/minikago.m3u8']),
 
@@ -214,6 +217,20 @@ def channels():
 
 def find(cid):
     return next((_channel(r) for r in CHANNELS if r[0] == cid), None)
+
+
+def working_url(cid):
+    with _lock:
+        st = _status.get(cid)
+        if st and st.get('url') and not st['url'].startswith('yt:'):
+            return st['url']
+    ch = find(cid)
+    if not ch:
+        return None
+    for u in ch.get('urls', []):
+        if u and not u.startswith('yt:'):
+            return u
+    return None
 
 
 # ---------------------------------------------------------------- on-air check
