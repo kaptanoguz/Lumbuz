@@ -4341,8 +4341,8 @@ function ensureYtModal() {
       if (act) {
         const a = act.dataset.ytm;
         if (a === 'close') closeYtModal();
-        else if (a === 'prev') playYtAt(_ytState.idx - 1);
-        else if (a === 'next') playYtAt(_ytState.idx + 1);
+        else if (a === 'prev') playYtAt(_ytState.idx - 1, true);
+        else if (a === 'next') playYtAt(_ytState.idx + 1, false);
         else if (a === 'shuffle') {
           _ytState.shuffle = !_ytState.shuffle;
           act.classList.toggle('active', _ytState.shuffle);
@@ -4354,7 +4354,7 @@ function ensureYtModal() {
         return;
       }
       const qitem = e.target.closest('[data-ytm-jump]');
-      if (qitem) playYtAt(parseInt(qitem.dataset.ytmJump) || 0);
+      if (qitem) playYtAt(parseInt(qitem.dataset.ytmJump) || 0, true);
     });
   }
   return m;
@@ -4379,7 +4379,7 @@ async function openYtPlayer(items, startIdx = 0) {
   const m = ensureYtModal();
   m.classList.add('open');
   renderYtQueueUI();
-  await playYtAt(_ytState.idx);
+  await playYtAt(_ytState.idx, true);
 }
 
 function renderYtQueueUI() {
@@ -4396,10 +4396,10 @@ function renderYtQueueUI() {
   if (activeEl) activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
-async function playYtAt(newIdx) {
+async function playYtAt(newIdx, exact = false) {
   const q = _ytState.queue;
   if (!q.length) return;
-  if (_ytState.shuffle && newIdx !== _ytState.idx && q.length > 2) {
+  if (!exact && _ytState.shuffle && newIdx !== _ytState.idx && q.length > 2) {
     let r = _ytState.idx;
     while (r === _ytState.idx) r = Math.floor(Math.random() * q.length);
     _ytState.idx = r;
