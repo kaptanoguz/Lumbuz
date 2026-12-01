@@ -235,69 +235,103 @@ def reset_failed():
         c.execute("UPDATE music_videos SET thumb = 0 WHERE thumb = -1")
 
 
-# ---------------------------------------------------------------- yt-dlp integration (Trending, Search, Stream, Download)
+# ---------------------------------------------------------------- yt-dlp integration (Categories, Search, Stream, Download)
 import json as _json
 import shutil as _shutil
+import sys as _sys
 
-_yt_trending_cache = {"at": 0, "items": []}
+_yt_cat_cache = {}       # category -> {"at": ts, "items": [...]}
 _yt_stream_cache = {}
-_yt_downloads = {}  # vid -> {"vid": ..., "title": ..., "artist": ..., "status": "downloading|done|error", "error": ""}
-_YT_TRENDING_TTL = 7200
+_yt_downloads = {}       # vid -> {"vid", "title", "artist", "status", "error"}
+_YT_CAT_TTL = 7200
 _YT_STREAM_TTL = 900
-_TRENDING_PLAYLIST = "ytsearch20:türkçe yeni müzik klipleri official video" 
+
+YT_CATEGORIES = {
+    "trend": ("Güncel Trendler", "ytsearch24:türkçe yeni müzik klipleri 2026 official video"),
+    "pop": ("Türkçe Pop", "ytsearch24:türkçe pop hit klipler official video"),
+    "rap": ("Türkçe Rap", "ytsearch24:türkçe rap yeni klipler official video"),
+    "rock": ("Rock & Alternatif", "ytsearch24:türkçe rock alternatif müzik klip"),
+    "global": ("Global Hit", "ytsearch24:global top hits 2026 official music video"),
+    "nostalgia": ("90'lar & 2000'ler", "ytsearch24:90lar 2000ler türkçe pop klipler"),
+    "live": ("Akustik & Canlı", "ytsearch24:türkçe akustik canlı performans klip"),
+}
 
 
 def _ytdlp_bin():
-    return _shutil.which("yt-dlp") or "yt-dlp"
+    # Always check active Python venv first (critical for systemd service on Oracle)
+    venv_bin = os.path.join(os.path.dirname(_sys.executable), "yt-dlp")
+    if os.path.isfile(venv_bin) and os.access(venv_bin, os.X_OK):
+        return venv_bin
+    found = _shutil.which("yt-dlp")
+    if found:
+        return found
+    return "yt-dlp"
 
 
-def _clean_yt_entry(e):
-    vid = e.get("id") or ""
+def _clean_yt_entry(e, filter_music_len=False):
+    if not isinstance(e, dict):
+        return None
+    vid = (e.get("id") or "").strip()
     if not vid or len(vid) > 20:
         return None
     raw_title = (e.get("title") or "").strip()
     if not raw_title or raw_title in ("[Deleted video]", "[Private video]"):
         return None
+    dur = int(e.get("duration") or 0)
+    if filter_music_len and dur and (dur < 65 or dur > 720):
+        return None
     uploader = (e.get("uploader") or e.get("channel") or "").replace(" - Topic", "").replace("VEVO", "").strip()
     artist, song = parse_name(raw_title + ".mp4")
     if not artist and uploader:
         artist = uploader
-    thumb = e.get("thumbnail") or (f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg")
-    dur = int(e.get("duration") or 0)
+    # mqdefault is true 16:9 without black letterbox bars
+    thumb = f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
+    views = int(e.get("view_count") or 0)
     return {
         "vid": vid,
         "title": song or raw_title,
         "artist": artist or uploader or "YouTube",
         "raw_title": raw_title,
         "duration": dur,
+        "views": views,
         "thumb": thumb,
         "url": f"https://www.youtube.com/watch?v={vid}",
     }
 
 
-def yt_trending(force=False):
-    now = time.time()
-    if not force and _yt_trending_cache["items"] and now - _yt_trending_cache["at"] < _YT_TRENDING_TTL:
-        return _yt_trending_cache["items"]
+def _run_yt_query(target, limit=24, filter_music_len=False):
     cmd = [
         _ytdlp_bin(), "--flat-playlist", "--dump-single-json",
-        "--playlist-end", "30", "--no-warnings", "--ignore-errors",
-        _TRENDING_PLAYLIST,
+        "--playlist-end", str(limit), "--no-warnings", "--ignore-errors",
+        target,
     ]
+    out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=25)
+    data = _json.loads(out.decode("utf-8", errors="ignore"))
+    seen = set()
+    items = []
+    entries = data.get("entries") if isinstance(data, dict) and data.get("entries") is not None else [data]
+    for e in entries:
+        c = _clean_yt_entry(e, filter_music_len=filter_music_len)
+        if c and c["vid"] not in seen:
+            seen.add(c["vid"])
+            items.append(c)
+    return items
+
+
+def yt_trending(category="trend", force=False):
+    cat = category if category in YT_CATEGORIES else "trend"
+    now = time.time()
+    hit = _yt_cat_cache.get(cat)
+    if not force and hit and hit["items"] and now - hit["at"] < _YT_CAT_TTL:
+        return hit["items"]
+    _, target = YT_CATEGORIES[cat]
     try:
-        out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=25)
-        data = _json.loads(out.decode("utf-8", errors="ignore"))
-        items = []
-        for e in (data.get("entries") or []):
-            c = _clean_yt_entry(e)
-            if c:
-                items.append(c)
+        items = _run_yt_query(target, limit=24, filter_music_len=True)
         if items:
-            _yt_trending_cache["at"] = now
-            _yt_trending_cache["items"] = items
-        return items
+            _yt_cat_cache[cat] = {"at": now, "items": items}
+        return items or (hit["items"] if hit else [])
     except Exception:
-        return _yt_trending_cache["items"]
+        return hit["items"] if hit else []
 
 
 def yt_search(query):
@@ -305,19 +339,8 @@ def yt_search(query):
     if not q:
         return []
     is_url = q.startswith("http://") or q.startswith("https://")
-    target = q if is_url else f"ytsearch12:{q} official music video"
-    cmd = [
-        _ytdlp_bin(), "--flat-playlist", "--dump-single-json",
-        "--playlist-end", "15", "--no-warnings", "--ignore-errors",
-        target,
-    ]
-    out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=25)
-    data = _json.loads(out.decode("utf-8", errors="ignore"))
-    if data.get("entries") is not None:
-        items = [_clean_yt_entry(e) for e in data["entries"]]
-        return [x for x in items if x]
-    c = _clean_yt_entry(data)
-    return [c] if c else []
+    target = q if is_url else f"ytsearch18:{q}"
+    return _run_yt_query(target, limit=20, filter_music_len=False)
 
 
 def yt_stream_url(vid):
@@ -358,7 +381,7 @@ def yt_download_async(vid, artist="", title=""):
         return {"ok": False, "error": "Geçersiz video ID"}
     target_dir = _clip_target_dir()
     if not target_dir:
-        return {"ok": False, "error": "Yazılabilir klip klasörü bulunamadı"}
+        return {"ok": False, "error": "Yazılabilir klip klasörü bulunamadı (Ayarlar › Kütüphane)"}
     if vid in _yt_downloads and _yt_downloads[vid]["status"] == "downloading":
         return {"ok": True, "status": "downloading"}
 
@@ -390,7 +413,7 @@ def yt_download_async(vid, artist="", title=""):
                 pass
         except Exception as ex:
             _yt_downloads[vid]["status"] = "error"
-            _yt_downloads[vid]["error"] = str(ex)[:120]
+            _yt_downloads[vid]["error"] = str(ex)[:140]
 
     threading.Thread(target=_run, daemon=True).start()
     return {"ok": True, "status": "downloading"}

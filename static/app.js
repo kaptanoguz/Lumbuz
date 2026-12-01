@@ -2379,58 +2379,115 @@ function clipGrid() {
 
 async function renderClips() {
   const view = $('#view');
-  const head = n => `<div class="page-head"><h1>${T('Müzik Klipleri')}</h1><span class="count">${n}</span></div>`;
-  if (!CL.items) {
-    if (CL.error) {
-      view.innerHTML = head('') + `<div class="grid">${emptyState('Klip listesi alınamadı', 'Lumbuz sunucusuna ulaşılamıyor.', 'music')}</div>
-        <div style="text-align:center;margin-top:-60px"><button class="btn btn-ghost" data-action="clips-retry">${icon('refresh')}${T('Tekrar Dene')}</button></div>`;
-      return;
-    }
-    view.innerHTML = head('') + `<div style="height:50vh;display:grid;place-items:center"><div class="spin" style="width:40px;height:40px;border-width:3px"></div></div>`;
+  if (!CL.items && !CL.error) {
+    view.innerHTML = `<div class="page-head"><h1>${T('Müzik Klipleri')}</h1></div><div style="height:50vh;display:grid;place-items:center"><div class="spin" style="width:40px;height:40px;border-width:3px"></div></div>`;
     await loadClips();
     if (S.view === 'clips') renderClips();
     return;
   }
-  const all = CL.items;
+  const all = CL.items || [];
   if (CL.artist) return renderClipArtist();
-  if (!all.length) {
-    view.innerHTML = head('') + `<div class="grid">${emptyState('Henüz klip yok', 'Ayarlar › Kütüphane bölümünden müzik klibi klasörü ekleyin.', 'music')}</div>`;
-    return;
-  }
   const artists = clipArtists();
   CL.lists = {};
-  let html = head(`${T('{n} klip', { n: all.length })} · ${T('{n} sanatçı', { n: artists.size })}`) + `
-    <div class="lv-tools cl-tools">
-      <button class="btn btn-play" data-action="clips-shuffle">${icon('shuffle')}${T('Karışık Çal')}</button>
-      <div class="chips" id="cl-sort">${CLIP_SORTS.map(([v, l]) => `<button class="chip${CL.sort === v ? ' on' : ''}" data-csort="${v}">${T(l)}</button>`).join('')}</div>
-      <label class="o-search-box">${icon('search')}<input id="clip-q" type="search" placeholder="${T('Sanatçı veya şarkı ara…')}" autocomplete="off" spellcheck="false" value="${esc(CL.q)}"></label>
-    </div>`;
-  if (!CL.q.trim()) {
-    html += '<div class="rows cl-rows">' + clipRow(T('Son Eklenenler'), sortClips(all, 'added').slice(0, 20), 'new');
-    // Artists with a photo first, then by number of clips.
-    const byCount = [...artists.entries()].sort((a, b) => (!!clipArt(b[1][0].k, 'ph') - !!clipArt(a[1][0].k, 'ph')) ||
-      b[1].length - a[1].length || collator.compare(a[0], b[0]));
-    html += `<section class="row"><div class="row-head"><h2>${T('Sanatçılar')}</h2></div><div class="rail-wrap">
-      <button class="rail-btn prev" aria-label="${T('Geri')}" hidden>${icon('left')}</button>
-      <div class="rail artists">${byCount.slice(0, 40).map(([a, v]) => artistCard(a, v)).join('')}</div>
-      <button class="rail-btn next" aria-label="${T('İleri')}">${icon('right')}</button></div></section>`;
-    [...artists.entries()].filter(([, v]) => v.length >= 3).sort((a, b) => b[1].length - a[1].length || collator.compare(a[0], b[0]))
-      .slice(0, 8).forEach(([a, v], i) => { html += clipRow(a, sortClips(v, 'title'), 'a' + i, true); });
-    html += `</div><h2 class="lv-sec">${T('Tüm Klipler')}</h2>`;
+
+  const statsText = all.length
+    ? `${T('{n} klip', { n: all.length })} · ${T('{n} sanatçı', { n: artists.size })}`
+    : T('YouTube Müzik Klipleri & Keşfet');
+
+  const cats = [
+    ['trend', '🔥 Güncel Trendler'],
+    ['pop', '🎤 Türkçe Pop'],
+    ['rap', '🎧 Türkçe Rap'],
+    ['rock', '🎸 Rock & Alternatif'],
+    ['global', '🌍 Global Hit'],
+    ['nostalgia', "📼 90'lar & 2000'ler"],
+    ['live', '🎹 Akustik & Canlı'],
+  ];
+
+  let html = `
+    <section class="cl-stage-hero">
+      <div class="cl-stage-glow"></div>
+      <div class="cl-stage-content">
+        <div class="cl-stage-top">
+          <div>
+            <span class="cl-kicker">${icon('music')} ${T('MÜZİK MERKEZİ')}</span>
+            <h1>${T('Müzik Klipleri')}</h1>
+            <p class="cl-sub">${esc(statsText)}</p>
+          </div>
+          <div class="cl-stage-btns">
+            <button type="button" class="btn btn-play cl-btn-tv" data-yt-tv="1">${icon('play', 'fill')}${T('Müzik Kanalı (TV)')}</button>
+            ${all.length ? `<button type="button" class="btn btn-ghost" data-action="clips-shuffle">${icon('shuffle')}${T('Arşivi Karışık Çal')}</button>` : ''}
+          </div>
+        </div>
+        <form id="yt-search-form" class="cl-yt-search">
+          <span class="cl-yt-sicon">${icon('search')}</span>
+          <input type="text" id="yt-search-input" placeholder="${T('YouTube klip ara (sanatçı, şarkı) veya link yapıştır...')}" autocomplete="off" spellcheck="false" value="${esc(_ytState.q)}">
+          ${_ytState.q ? `<button type="button" class="cl-yt-clear" data-yt-clear="1" aria-label="${T('Temizle')}">${icon('x')}</button>` : ''}
+          <button type="submit" class="cl-yt-submit">${T("YouTube'da Ara")}</button>
+        </form>
+      </div>
+    </section>
+
+    <div id="yt-search-section"></div>
+
+    <section class="cl-yt-discover">
+      <div class="cl-yt-head">
+        <div class="cl-yt-cats" id="yt-cat-pills">
+          ${cats.map(([id, label]) => `<button type="button" class="cl-cat-pill${_ytState.cat === id ? ' active' : ''}" data-yt-cat="${id}">${label}</button>`).join('')}
+        </div>
+        <button type="button" class="cl-yt-refresh" data-yt-refresh="1" title="${T('Yenile')}">${icon('refresh')}</button>
+      </div>
+      <div id="yt-trending-box"></div>
+    </section>`;
+
+  if (all.length) {
+    html += `
+      <div class="cl-archive-head">
+        <h2>${T('Kütüphanendeki Klipler')}</h2>
+        <div class="lv-tools cl-tools">
+          <div class="chips" id="cl-sort">${CLIP_SORTS.map(([v, l]) => `<button class="chip${CL.sort === v ? ' on' : ''}" data-csort="${v}">${T(l)}</button>`).join('')}</div>
+          <label class="o-search-box">${icon('search')}<input id="clip-q" type="search" placeholder="${T('Arşivde filtrele…')}" autocomplete="off" spellcheck="false" value="${esc(CL.q)}"></label>
+        </div>
+      </div>`;
+    if (!CL.q.trim()) {
+      html += '<div class="rows cl-rows">' + clipRow(T('Son Eklenenler'), sortClips(all, 'added').slice(0, 20), 'new');
+      const byCount = [...artists.entries()].sort((a, b) => (!!clipArt(b[1][0].k, 'ph') - !!clipArt(a[1][0].k, 'ph')) ||
+        b[1].length - a[1].length || collator.compare(a[0], b[0]));
+      html += `<section class="row"><div class="row-head"><h2>${T('Sanatçılar')}</h2></div><div class="rail-wrap">
+        <button class="rail-btn prev" aria-label="${T('Geri')}" hidden>${icon('left')}</button>
+        <div class="rail artists">${byCount.slice(0, 40).map(([a, v]) => artistCard(a, v)).join('')}</div>
+        <button class="rail-btn next" aria-label="${T('İleri')}">${icon('right')}</button></div></section>`;
+      [...artists.entries()].filter(([, v]) => v.length >= 3).sort((a, b) => b[1].length - a[1].length || collator.compare(a[0], b[0]))
+        .slice(0, 6).forEach(([a, v], i) => { html += clipRow(a, sortClips(v, 'title'), 'a' + i, true); });
+      html += `</div><h2 class="lv-sec">${T('Tüm Arşiv Klipleri')}</h2>`;
+    }
+    html += `<div class="grid clips" id="cl-grid">${clipGrid()}</div>`;
   }
-  view.innerHTML = html + `<div class="grid clips" id="cl-grid">${clipGrid()}</div>`;
+
+  view.innerHTML = html;
   wireRails(view);
+
   const inp = $('#clip-q');
-  let t = 0;
-  inp.addEventListener('input', () => {
-    const had = !!CL.q.trim();
-    CL.q = inp.value;
-    clearTimeout(t);
-    t = setTimeout(() => {
-      if (had !== !!CL.q.trim()) { renderClips(); const i = $('#clip-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
-      else $('#cl-grid').innerHTML = clipGrid();
-    }, 120);
+  if (inp) {
+    let t = 0;
+    inp.addEventListener('input', () => {
+      const had = !!CL.q.trim();
+      CL.q = inp.value;
+      clearTimeout(t);
+      t = setTimeout(() => {
+        if (had !== !!CL.q.trim()) { renderClips(); const i = $('#clip-q'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+        else { const g = $('#cl-grid'); if (g) g.innerHTML = clipGrid(); }
+      }, 120);
+    });
+  }
+
+  $('#yt-search-form')?.addEventListener('submit', ev => {
+    ev.preventDefault();
+    runYtClipSearch($('#yt-search-input')?.value || '');
   });
+
+  if (_ytState.searchItems) renderYtSearchSection();
+  loadYtCategory(_ytState.cat, false);
 }
 
 // One artist: background art (or the photo, blurred), photo, genre and country, biography, then the clips.
@@ -4090,162 +4147,415 @@ document.addEventListener('keydown', e => {
 });
 
 
-/* ================================================================ yt-dlp Clips Extension (Trending, Search, Stream, Download) */
-let _ytTrendCache = null;
-let _ytSearchResults = null;
-let _ytSearchQuery = '';
+/* ================================================================ Premium YouTube Music Clips Engine & TV Player */
+const _ytState = {
+  cat: 'trend',
+  cache: {},          // cat -> items[]
+  q: '',
+  searchItems: null,
+  queue: [],
+  idx: 0,
+  autoplay: true,
+  shuffle: false,
+  player: null,
+  apiReady: false,
+  apiLoading: false,
+  dlStatus: {},       // vid -> 'downloading' | 'done' | 'error'
+};
 
-async function loadYtTrending(force = false) {
+function fmtViews(n) {
+  if (!n) return '';
+  if (n >= 1e9) return (n / 1e9).toFixed(1) + 'B';
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1e3) return Math.round(n / 1e3) + 'K';
+  return String(n);
+}
+
+function ytCardHTML(x, listKey, idx) {
+  const st = _ytState.dlStatus[x.vid] || '';
+  const dlLabel = st === 'downloading' ? T('İndiriliyor') : st === 'done' ? T('Eklendi ✓') : T('İndir');
+  const views = fmtViews(x.views);
+  return `<article class="yt-mcard">
+    <div class="yt-mthumb" data-yt-play="${listKey}:${idx}" role="button" tabindex="0" title="${esc(x.title)}">
+      <img src="${esc(x.thumb)}" alt="" loading="lazy" onload="this.classList.add('ok')">
+      <span class="yt-mbadge">YouTube</span>
+      ${x.duration ? `<span class="yt-mdur">${fmtTime(x.duration)}</span>` : ''}
+      <div class="yt-mplay"><div class="yt-mplay-circle">${icon('play', 'fill')}</div></div>
+    </div>
+    <div class="yt-mmeta">
+      <div class="yt-mtxt" data-yt-play="${listKey}:${idx}" role="button" tabindex="0">
+        <strong title="${esc(x.title)}">${esc(x.title)}</strong>
+        <span>${esc(x.artist)}${views ? ` · ${views}` : ''}</span>
+      </div>
+      <button type="button" class="yt-mdl-btn${st ? ' ' + st : ''}" data-yt-dl="${esc(x.vid)}" data-yt-artist="${esc(x.artist)}" data-yt-title="${esc(x.title)}" title="${T('Arşive İndir (SponsorBlock)')}" ${st === 'downloading' || st === 'done' ? 'disabled' : ''}>
+        ${st === 'done' ? icon('check') : icon('download')}
+        <span>${dlLabel}</span>
+      </button>
+    </div>
+  </article>`;
+}
+
+function ytSkeletonRail(n = 6) {
+  return `<div class="yt-skel-row">${Array.from({ length: n }, () => `<div class="yt-skel-card"><div class="yt-skel-img"></div><div class="yt-skel-l1"></div><div class="yt-skel-l2"></div></div>`).join('')}</div>`;
+}
+
+async function loadYtCategory(cat, force = false) {
+  _ytState.cat = cat;
   const box = $('#yt-trending-box');
   if (!box) return;
-  if (_ytTrendCache && !force) { renderYtCards(box, _ytTrendCache, 'trend'); return; }
-  box.innerHTML = `<div class="yt-loading"><div class="spin"></div><span>${T('Güncel klipler yükleniyor...')}</span></div>`;
-  try {
-    const r = await api.get('/api/clips/yt/trending' + (force ? '?refresh=1' : ''));
-    _ytTrendCache = r.items || [];
-    renderYtCards(box, _ytTrendCache, 'trend');
-  } catch {
-    box.innerHTML = `<div class="yt-empty">${T('Güncel klipler şu an alınamadı.')}</div>`;
+  if (_ytState.cache[cat] && !force) {
+    renderYtTrendingRail(box, _ytState.cache[cat], cat);
+    return;
   }
+  box.innerHTML = ytSkeletonRail(6);
+  try {
+    const r = await api.get(`/api/clips/yt/trending?cat=${encodeURIComponent(cat)}${force ? '&refresh=1' : ''}`);
+    const items = r.items || [];
+    if (items.length) _ytState.cache[cat] = items;
+    if (_ytState.cat === cat && $('#yt-trending-box')) {
+      renderYtTrendingRail($('#yt-trending-box'), items, cat);
+    }
+  } catch {
+    if ($('#yt-trending-box')) {
+      $('#yt-trending-box').innerHTML = `<div class="yt-msg-empty">${T('YouTube klipleri alınamadı. Tekrar deneyin.')} <button type="button" class="btn btn-ghost" data-yt-refresh="1">${icon('refresh')} ${T('Tekrar Dene')}</button></div>`;
+    }
+  }
+}
+
+function renderYtTrendingRail(box, items, cat) {
+  if (!items || !items.length) {
+    box.innerHTML = `<div class="yt-msg-empty">${T('Bu kategoride şu an klip bulunamadı.')}</div>`;
+    return;
+  }
+  const key = 'cat_' + cat;
+  box.innerHTML = `<div class="rail-wrap">
+    <button class="rail-btn prev" aria-label="${T('Geri')}" hidden>${icon('left')}</button>
+    <div class="rail yt-rail">${items.map((x, i) => ytCardHTML(x, key, i)).join('')}</div>
+    <button class="rail-btn next" aria-label="${T('İleri')}">${icon('right')}</button>
+  </div>`;
+  wireRails(box);
 }
 
 async function runYtClipSearch(q) {
-  const box = $('#yt-search-box');
-  if (!box) return;
-  _ytSearchQuery = q.trim();
-  if (!_ytSearchQuery) { box.innerHTML = ''; _ytSearchResults = null; return; }
-  box.innerHTML = `<div class="yt-loading"><div class="spin"></div><span>${T('YouTube üzerinde aranıyor...')}</span></div>`;
-  try {
-    const r = await api.get('/api/clips/yt/search?q=' + encodeURIComponent(_ytSearchQuery));
-    _ytSearchResults = r.items || [];
-    renderYtCards(box, _ytSearchResults, 'search');
-  } catch {
-    box.innerHTML = `<div class="yt-empty">${T('Arama başarısız oldu.')}</div>`;
-  }
-}
-
-function renderYtCards(box, items, mode) {
-  if (!items || !items.length) {
-    box.innerHTML = `<div class="yt-empty">${T('Sonuç bulunamadı.')}</div>`;
+  const clean = (q || '').trim();
+  _ytState.q = clean;
+  const sec = $('#yt-search-section');
+  if (!sec) return;
+  if (!clean) {
+    _ytState.searchItems = null;
+    sec.innerHTML = '';
     return;
   }
-  const listKey = mode === 'search' ? 'search' : 'trend';
-  box.innerHTML = `<div class="yt-row">${items.map((x, idx) => `
-    <div class="yt-card" data-yt-list="${listKey}" data-yt-idx="${idx}">
-      <div class="yt-thumb" data-yt-play="${listKey}:${idx}" role="button" tabindex="0">
-        <img src="${esc(x.thumb)}" alt="" loading="lazy">
-        <div class="play-glyph">${icon('play', 'fill')}</div>
-        ${x.duration ? `<span class="yt-dur">${fmtTime(x.duration)}</span>` : ''}
-      </div>
-      <div class="yt-info">
-        <b title="${esc(x.title)}">${esc(x.title)}</b>
-        <small>${esc(x.artist)}</small>
-      </div>
-      <div class="yt-actions">
-        <button type="button" class="yt-btn-play" data-yt-play="${listKey}:${idx}" title="${T('Anlık Oynat')}">${icon('play', 'fill')} ${T('İzle')}</button>
-        <button type="button" class="yt-btn-dl" data-yt-dl="${esc(x.vid)}" data-yt-artist="${esc(x.artist)}" data-yt-title="${esc(x.title)}" title="${T('Arşive İndir (SponsorBlock)')}">${icon('download')} ${T('İndir')}</button>
-      </div>
-    </div>`).join('')}</div>`;
+  sec.innerHTML = `<section class="cl-yt-results"><div class="section-head"><h3>${T('Arama Sonuçları')}: <em>${esc(clean)}</em></h3></div>${ytSkeletonRail(5)}</section>`;
+  try {
+    const r = await api.get('/api/clips/yt/search?q=' + encodeURIComponent(clean));
+    _ytState.searchItems = r.items || [];
+    renderYtSearchSection();
+  } catch {
+    sec.innerHTML = `<section class="cl-yt-results"><div class="yt-msg-empty">${T('YouTube araması şu an yanıt vermedi.')}</div></section>`;
+  }
 }
 
-function playYtQueue(items, startIdx = 0) {
+function renderYtSearchSection() {
+  const sec = $('#yt-search-section');
+  if (!sec || !_ytState.searchItems) return;
+  const items = _ytState.searchItems;
+  if (!items.length) {
+    sec.innerHTML = `<section class="cl-yt-results">
+      <div class="section-head"><h3>${T('Arama Sonuçları')}: <em>${esc(_ytState.q)}</em></h3><button type="button" class="btn btn-ghost" data-yt-clear="1">${icon('x')} ${T('Kapat')}</button></div>
+      <div class="yt-msg-empty">${T('Sonuç bulunamadı. Başka bir sanatçı veya şarkı adı deneyin.')}</div>
+    </section>`;
+    return;
+  }
+  sec.innerHTML = `<section class="cl-yt-results">
+    <div class="section-head">
+      <h3>${T('YouTube Sonuçları')}: <em>${esc(_ytState.q)}</em> <span class="count">(${items.length})</span></h3>
+      <div class="cl-yt-res-acts">
+        <button type="button" class="btn btn-play" data-yt-play="search:0">${icon('play', 'fill')} ${T('Tümünü Çal')}</button>
+        <button type="button" class="btn btn-ghost" data-yt-clear="1">${icon('x')} ${T('Temizle')}</button>
+      </div>
+    </div>
+    <div class="yt-grid">${items.map((x, i) => ytCardHTML(x, 'search', i)).join('')}</div>
+  </section>`;
+}
+
+function loadYouTubeIframeAPI() {
+  return new Promise(resolve => {
+    if (window.YT && window.YT.Player) { _ytState.apiReady = true; return resolve(true); }
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      _ytState.apiReady = true;
+      if (typeof prev === 'function') prev();
+      resolve(true);
+    };
+    if (!_ytState.apiLoading) {
+      _ytState.apiLoading = true;
+      const s = document.createElement('script');
+      s.src = 'https://www.youtube.com/iframe_api';
+      s.async = true;
+      s.onerror = () => resolve(false);
+      document.head.appendChild(s);
+    }
+    setTimeout(() => resolve(!!(window.YT && window.YT.Player)), 4000);
+  });
+}
+
+function ensureYtModal() {
+  let m = $('#yt-clip-modal');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'yt-clip-modal';
+    m.className = 'ytm-backdrop';
+    m.innerHTML = `<div class="ytm-shell" role="dialog" aria-modal="true">
+      <div class="ytm-main">
+        <div class="ytm-topbar">
+          <div class="ytm-now">
+            <span class="ytm-live-dot"></span>
+            <div>
+              <strong id="ytm-title"></strong>
+              <small id="ytm-artist"></small>
+            </div>
+          </div>
+          <div class="ytm-top-acts">
+            <button type="button" class="ytm-ctl" data-ytm="prev" title="${T('Önceki Klip')}">${icon('left')}</button>
+            <button type="button" class="ytm-ctl" data-ytm="next" title="${T('Sonraki Klip')}">${icon('right')}</button>
+            <button type="button" class="ytm-ctl" data-ytm="shuffle" id="ytm-shuf-btn" title="${T('Karışık')}">${icon('shuffle')}</button>
+            <button type="button" class="ytm-ctl ytm-dl-now" data-ytm="download" id="ytm-dl-btn">${icon('download')}<span>${T('Arşive İndir')}</span></button>
+            <button type="button" class="ytm-close" data-ytm="close" aria-label="${T('Kapat')}">${icon('x')}</button>
+          </div>
+        </div>
+        <div class="ytm-stage"><div id="ytm-player-host"></div></div>
+      </div>
+      <aside class="ytm-queue">
+        <div class="ytm-qhead">
+          <h4>${T('Sıradaki Klipler')}</h4>
+          <span id="ytm-qcount"></span>
+        </div>
+        <div class="ytm-qlist" id="ytm-qlist"></div>
+      </aside>
+    </div>`;
+    document.body.appendChild(m);
+    m.addEventListener('click', e => {
+      if (e.target === m) return closeYtModal();
+      const act = e.target.closest('[data-ytm]');
+      if (act) {
+        const a = act.dataset.ytm;
+        if (a === 'close') closeYtModal();
+        else if (a === 'prev') playYtAt(_ytState.idx - 1);
+        else if (a === 'next') playYtAt(_ytState.idx + 1);
+        else if (a === 'shuffle') {
+          _ytState.shuffle = !_ytState.shuffle;
+          act.classList.toggle('active', _ytState.shuffle);
+          toast(_ytState.shuffle ? T('Karışık çalma açık') : T('Karışık çalma kapalı'), 1800);
+        } else if (a === 'download') {
+          const cur = _ytState.queue[_ytState.idx];
+          if (cur) triggerYtDownload(cur.vid, cur.artist, cur.title, act);
+        }
+        return;
+      }
+      const qitem = e.target.closest('[data-ytm-jump]');
+      if (qitem) playYtAt(parseInt(qitem.dataset.ytmJump) || 0);
+    });
+  }
+  return m;
+}
+
+function closeYtModal() {
+  const m = $('#yt-clip-modal');
+  if (!m) return;
+  m.classList.remove('open');
+  if (_ytState.player && typeof _ytState.player.stopVideo === 'function') {
+    try { _ytState.player.stopVideo(); } catch {}
+  } else {
+    const host = $('#ytm-player-host');
+    if (host) host.innerHTML = '';
+  }
+}
+
+async function openYtPlayer(items, startIdx = 0) {
   if (!items || !items.length) return;
-  const pl = $('#player'), v = V();
-  if (!pl || !v) return;
-  const queue = items.map(x => ({
-    id: x.vid,
-    title: x.title,
-    artist: x.artist,
-    src: `/api/clips/yt/stream/${encodeURIComponent(x.vid)}`,
-  }));
-  let idx = startIdx;
-  P.open = true;
-  P.kind = 'ytclip';
-  P.id = queue[idx].id;
-  P.info = { title: queue[idx].title, sub: queue[idx].artist };
-  pl.classList.add('open');
-  document.body.classList.add('playing');
-  const titleEl = $('#p-title');
-  const subEl = $('#p-sub');
-  const playIdx = i => {
-    idx = (i + queue.length) % queue.length;
-    const cur = queue[idx];
-    P.id = cur.id;
-    P.info = { title: cur.title, sub: cur.artist };
-    if (titleEl) titleEl.textContent = cur.title;
-    if (subEl) subEl.textContent = cur.artist;
-    v.src = cur.src;
-    v.play().catch(() => {});
-  };
-  v.onended = () => playIdx(idx + 1);
-  playIdx(idx);
+  _ytState.queue = items.slice();
+  _ytState.idx = Math.max(0, Math.min(startIdx, items.length - 1));
+  const m = ensureYtModal();
+  m.classList.add('open');
+  renderYtQueueUI();
+  await playYtAt(_ytState.idx);
 }
 
-async function downloadYtClip(btn) {
-  const vid = btn.dataset.ytDl;
-  const artist = btn.dataset.ytArtist || '';
-  const title = btn.dataset.ytTitle || '';
+function renderYtQueueUI() {
+  const listEl = $('#ytm-qlist');
+  const cntEl = $('#ytm-qcount');
+  if (!listEl) return;
+  if (cntEl) cntEl.textContent = `${_ytState.idx + 1} / ${_ytState.queue.length}`;
+  listEl.innerHTML = _ytState.queue.map((x, i) => `
+    <button type="button" class="ytm-qitem${i === _ytState.idx ? ' active' : ''}" data-ytm-jump="${i}">
+      <img src="${esc(x.thumb)}" alt="" loading="lazy">
+      <div><strong>${esc(x.title)}</strong><small>${esc(x.artist)}${x.duration ? ` · ${fmtTime(x.duration)}` : ''}</small></div>
+    </button>`).join('');
+  const activeEl = listEl.querySelector('.ytm-qitem.active');
+  if (activeEl) activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+async function playYtAt(newIdx) {
+  const q = _ytState.queue;
+  if (!q.length) return;
+  if (_ytState.shuffle && newIdx !== _ytState.idx && q.length > 2) {
+    let r = _ytState.idx;
+    while (r === _ytState.idx) r = Math.floor(Math.random() * q.length);
+    _ytState.idx = r;
+  } else {
+    _ytState.idx = (newIdx + q.length) % q.length;
+  }
+  const cur = q[_ytState.idx];
+  const tEl = $('#ytm-title'), aEl = $('#ytm-artist'), dlBtn = $('#ytm-dl-btn');
+  if (tEl) tEl.textContent = cur.title;
+  if (aEl) aEl.textContent = cur.artist;
+  if (dlBtn) {
+    const st = _ytState.dlStatus[cur.vid] || '';
+    dlBtn.disabled = st === 'downloading' || st === 'done';
+    dlBtn.querySelector('span').textContent = st === 'downloading' ? T('İndiriliyor...') : st === 'done' ? T('Arşivde ✓') : T('Arşive İndir');
+  }
+  renderYtQueueUI();
+
+  const ok = await loadYouTubeIframeAPI();
+  if (ok && window.YT && window.YT.Player) {
+    if (_ytState.player && typeof _ytState.player.loadVideoById === 'function') {
+      _ytState.player.loadVideoById(cur.vid);
+    } else {
+      const host = $('#ytm-player-host');
+      if (!host) return;
+      host.innerHTML = '<div id="ytm-yt-el"></div>';
+      _ytState.player = new window.YT.Player('ytm-yt-el', {
+        videoId: cur.vid,
+        width: '100%',
+        height: '100%',
+        host: 'https://www.youtube-nocookie.com',
+        playerVars: { autoplay: 1, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3 },
+        events: {
+          onStateChange: ev => {
+            if (ev.data === 0 && _ytState.autoplay) playYtAt(_ytState.idx + 1);
+          },
+          onError: () => {
+            toast(T('Bu klip YouTube tarafından kısıtlanmış, sıradakine geçiliyor...'), 2600);
+            setTimeout(() => playYtAt(_ytState.idx + 1), 1200);
+          }
+        }
+      });
+    }
+  } else {
+    // Fallback pure iframe embed
+    const host = $('#ytm-player-host');
+    if (host) {
+      host.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(cur.vid)}?autoplay=1&rel=0&playsinline=1" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+    }
+  }
+}
+
+async function triggerYtDownload(vid, artist, title, btn) {
   if (!vid) return;
-  btn.disabled = true;
-  btn.textContent = T('İndiriliyor...');
+  _ytState.dlStatus[vid] = 'downloading';
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add('downloading');
+    const sp = btn.querySelector('span');
+    if (sp) sp.textContent = T('İndiriliyor...');
+  }
   try {
     const res = await api.post('/api/clips/yt/download', { vid, artist, title });
     if (res && res.ok) {
-      btn.textContent = T('Kuyrukta');
-      btn.classList.add('done');
+      toast(`${icon('download')} ${T('İndirme başladı (SponsorBlock temizlemeli):')} <b>${esc(artist)} – ${esc(title)}</b>`, 4000);
+      pollYtDownload(vid, btn);
     } else {
-      btn.disabled = false;
-      btn.textContent = T('Hata');
+      _ytState.dlStatus[vid] = 'error';
+      if (btn) { btn.disabled = false; btn.classList.remove('downloading'); const sp = btn.querySelector('span'); if (sp) sp.textContent = T('İndir'); }
+      toast(esc(res?.error || T('İndirme başlatılamadı.')), 4500);
     }
-  } catch {
-    btn.disabled = false;
-    btn.textContent = T('Hata');
+  } catch (err) {
+    _ytState.dlStatus[vid] = 'error';
+    if (btn) { btn.disabled = false; btn.classList.remove('downloading'); const sp = btn.querySelector('span'); if (sp) sp.textContent = T('İndir'); }
+    toast(T('İndirme başarısız (yazılabilir klip klasörü gerekli).'), 4500);
   }
 }
 
+function pollYtDownload(vid, btn) {
+  let tries = 0;
+  const timer = setInterval(async () => {
+    tries++;
+    if (tries > 90) { clearInterval(timer); return; }
+    try {
+      const r = await api.get('/api/clips/yt/downloads');
+      const item = (r.downloads || []).find(d => d.vid === vid);
+      if (!item) return;
+      if (item.status === 'done') {
+        clearInterval(timer);
+        _ytState.dlStatus[vid] = 'done';
+        if (btn) {
+          btn.classList.remove('downloading');
+          btn.classList.add('done');
+          const sp = btn.querySelector('span');
+          if (sp) sp.textContent = T('Eklendi ✓');
+        }
+        toast(`${icon('check')} ${T('Klip arşivinize eklendi:')} <b>${esc(item.title)}</b>`, 4000);
+        CL.items = null;
+        loadClips();
+      } else if (item.status === 'error') {
+        clearInterval(timer);
+        _ytState.dlStatus[vid] = 'error';
+        if (btn) { btn.disabled = false; btn.classList.remove('downloading'); const sp = btn.querySelector('span'); if (sp) sp.textContent = T('İndir'); }
+        toast(`${T('İndirme hatası:')} ${esc(item.error || '')}`, 5000);
+      }
+    } catch {}
+  }, 3000);
+}
+
 document.addEventListener('click', e => {
+  const catBtn = e.target.closest('[data-yt-cat]');
+  if (catBtn) {
+    const cat = catBtn.dataset.ytCat;
+    $$('#yt-cat-pills .cl-cat-pill').forEach(b => b.classList.toggle('active', b === catBtn));
+    loadYtCategory(cat, false);
+    return;
+  }
+  const refBtn = e.target.closest('[data-yt-refresh]');
+  if (refBtn) { loadYtCategory(_ytState.cat, true); return; }
+  const clrBtn = e.target.closest('[data-yt-clear]');
+  if (clrBtn) {
+    _ytState.q = '';
+    _ytState.searchItems = null;
+    const inp = $('#yt-search-input'); if (inp) inp.value = '';
+    const sec = $('#yt-search-section'); if (sec) sec.innerHTML = '';
+    clrBtn.remove();
+    return;
+  }
+  const tvBtn = e.target.closest('[data-yt-tv]');
+  if (tvBtn) {
+    const list = _ytState.cache[_ytState.cat] || [];
+    if (list.length) {
+      _ytState.shuffle = true;
+      openYtPlayer(shuffle(list, Date.now()), 0);
+    } else {
+      toast(T('Güncel klipler yükleniyor, lütfen bekleyin...'), 2500);
+    }
+    return;
+  }
   const playEl = e.target.closest('[data-yt-play]');
   if (playEl) {
-    const [listKey, idxStr] = playEl.dataset.ytPlay.split(':');
-    const list = listKey === 'search' ? _ytSearchResults : _ytTrendCache;
-    playYtQueue(list || [], parseInt(idxStr) || 0);
+    const [key, idxStr] = playEl.dataset.ytPlay.split(':');
+    const list = key === 'search' ? _ytState.searchItems : _ytState.cache[key.replace('cat_', '')];
+    if (list && list.length) openYtPlayer(list, parseInt(idxStr) || 0);
     return;
   }
   const dlBtn = e.target.closest('[data-yt-dl]');
-  if (dlBtn) { downloadYtClip(dlBtn); return; }
-  const refreshBtn = e.target.closest('[data-yt-refresh]');
-  if (refreshBtn) { loadYtTrending(true); return; }
+  if (dlBtn) {
+    triggerYtDownload(dlBtn.dataset.ytDl, dlBtn.dataset.ytArtist || '', dlBtn.dataset.ytTitle || '', dlBtn);
+    return;
+  }
 });
 
-// Inject YouTube Trends + Search panel at the top of #view whenever Clips tab is rendered
-const _origRenderClips = renderClips;
-renderClips = async function() {
-  await _origRenderClips.apply(this, arguments);
-  const view = $('#view');
-  if (!view || $('#yt-clips-panel')) return;
-  const panel = document.createElement('div');
-  panel.id = 'yt-clips-panel';
-  panel.className = 'yt-panel';
-  panel.innerHTML = `
-    <div class="yt-bar">
-      <form id="yt-search-form" class="yt-search-form">
-        <input type="text" id="yt-search-input" placeholder="${T('YouTube klip ara veya link yapıştır...')}" value="${esc(_ytSearchQuery)}">
-        <button type="submit" class="btn btn-play">${icon('search')} ${T('Ara')}</button>
-      </form>
-      <button type="button" class="btn btn-ghost" data-yt-refresh="1" title="${T('Trendleri Yenile')}">${icon('refresh')} ${T('Güncel Klipler')}</button>
-    </div>
-    <div id="yt-search-box"></div>
-    <div class="section">
-      <div class="section-head"><h3>${T('Güncel / Trend Müzik Klipleri')}</h3><span class="count">${T('Anlık izle veya SponsorBlock ile arşive indir')}</span></div>
-      <div id="yt-trending-box"></div>
-    </div>`;
-  const head = view.querySelector('.page-head');
-  if (head && head.nextSibling) view.insertBefore(panel, head.nextSibling);
-  else view.prepend(panel);
-  $('#yt-search-form')?.addEventListener('submit', ev => {
-    ev.preventDefault();
-    runYtClipSearch($('#yt-search-input')?.value || '');
-  });
-  if (_ytSearchResults) renderYtCards($('#yt-search-box'), _ytSearchResults, 'search');
-  loadYtTrending(false);
-};
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('#yt-clip-modal.open')) {
+    closeYtModal();
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  }
+}, true);

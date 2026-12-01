@@ -1137,8 +1137,10 @@ def api_clips():
 
 @app.route('/api/clips/yt/trending')
 def api_clips_yt_trending():
+    cat = request.args.get('cat', 'trend').strip() or 'trend'
     force = request.args.get('refresh') == '1'
-    return jsonify({'items': clips.yt_trending(force=force)})
+    cats = [{'id': k, 'label': v[0]} for k, v in clips.YT_CATEGORIES.items()]
+    return jsonify({'cat': cat, 'categories': cats, 'items': clips.yt_trending(category=cat, force=force)})
 
 
 @app.route('/api/clips/yt/search')
