@@ -4480,6 +4480,7 @@ function ytmOpenNP(open, tab) {
   _ytm.npOpen = open;
   const np = $('#ytm-np');
   if (np) np.classList.toggle('open', open);
+  $('#ytm-dock')?.classList.toggle('np-open', open);
   if (tab) {
     _ytm.npTab = tab;
     $$('#ytm-np [data-ym-nptab]').forEach(b => b.classList.toggle('active', b.dataset.ymNptab === tab));
@@ -4663,7 +4664,12 @@ async function ytmDownloadItem(vid, artist, title, btn) {
   _ytm.dlStatus[vid] = 'downloading';
   if (btn) { btn.disabled = true; btn.classList.add('downloading'); }
   try {
-    const res = await api.post('/api/clips/yt/download', { vid, artist, title });
+    const rawResp = await fetch('/api/clips/yt/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vid, artist, title }),
+    });
+    const res = await rawResp.json().catch(() => ({ ok: false, error: `HTTP ${rawResp.status}` }));
     if (res && res.ok) {
       toast(`${icon('download')} ${T('İndirme başladı (SponsorBlock):')} <b>${esc(artist)} – ${esc(title)}</b>`, 3600);
       let tries = 0;

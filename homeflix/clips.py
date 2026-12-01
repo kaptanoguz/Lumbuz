@@ -406,14 +406,21 @@ def yt_download_async(vid, artist="", title=""):
             "--merge-output-format", "mp4",
             "--sponsorblock-remove", "sponsor,intro,outro,selfpromo,music_offtopic",
             "--no-playlist", "--no-warnings",
-            "-o", out_tmpl,
-            f"https://www.youtube.com/watch?v={vid}",
         ]
+        # Optional YouTube cookies file for cloud servers (e.g. /etc/lumbuz/youtube-cookies.txt)
+        for ck in (os.environ.get("YOUTUBE_COOKIES", ""), "/etc/lumbuz/youtube-cookies.txt", os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "youtube-cookies.txt")):
+            if ck and os.path.isfile(ck):
+                cmd.extend(["--cookies", ck])
+                break
+        cmd.extend(["-o", out_tmpl, f"https://www.youtube.com/watch?v={vid}"])
         try:
             proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=300)
             if proc.returncode != 0:
-                err_lines = [l.strip() for l in (proc.stderr or "").splitlines() if "ERROR" in l]
-                raise RuntimeError(err_lines[-1] if err_lines else (proc.stderr or f"exit {proc.returncode}")[-140:])
+                stderr_txt = proc.stderr or ""
+                if "Sign in to confirm" in stderr_txt or "not a bot" in stderr_txt:
+                    raise RuntimeError("Bu bulut sunucuda YouTube indirme için cookie gerekli (/etc/lumbuz/youtube-cookies.txt). Ev sunucusundan (tv.lumbuz.stream) doğrudan indirebilirsiniz.")
+                err_lines = [l.strip() for l in stderr_txt.splitlines() if "ERROR" in l]
+                raise RuntimeError(err_lines[-1] if err_lines else (stderr_txt or f"exit {proc.returncode}")[-140:])
             _yt_downloads[vid]["status"] = "done"
             try:
                 scan(load_settings())
@@ -421,7 +428,7 @@ def yt_download_async(vid, artist="", title=""):
                 pass
         except Exception as ex:
             _yt_downloads[vid]["status"] = "error"
-            _yt_downloads[vid]["error"] = str(ex)[:180]
+            _yt_downloads[vid]["error"] = str(ex)[:200]
 
     threading.Thread(target=_run, daemon=True).start()
     return {"ok": True, "status": "downloading"}
