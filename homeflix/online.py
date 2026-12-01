@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import media, metadata
-from .config import TMDB_KEY
+from .config import PUBLIC, TMDB_KEY
 from .db import session
 
 # TMDb's genre ids (stable), named as TMDb's tr-TR genre list names them.
@@ -37,6 +37,9 @@ ROW_EN = {
     'Türk Dizileri': 'Turkish Series', 'En Yüksek Puanlı Filmler': 'Top Rated Movies',
     'En Yüksek Puanlı Diziler': 'Top Rated Series', 'Aksiyon': 'Action', 'Komedi': 'Comedy',
     'Bilim-Kurgu': 'Science Fiction', 'Korku': 'Horror', 'Animasyon': 'Animation', 'Belgesel': 'Documentary',
+    'Popüler Çocuk Filmleri': 'Popular Kids Movies', 'Animasyon Filmleri': 'Animated Movies',
+    'En Sevilen Animasyonlar': 'Best-Loved Animations', 'Çizgi Diziler': 'Cartoon Series',
+    'Aile Dizileri': 'Family Series', 'Türk Çizgi Dizileri': 'Turkish Cartoons',
 }
 LANGS = ('tr', 'en')
 
@@ -63,6 +66,19 @@ HOME_ROWS = [
     ('Korku', '/discover/movie', {'with_genres': 27, 'sort_by': 'popularity.desc'}, 'm'),
     ('Animasyon', '/discover/movie', {'with_genres': 16, 'sort_by': 'popularity.desc'}, 'm'),
     ('Belgesel', '/discover/movie', {'with_genres': 99, 'sort_by': 'popularity.desc'}, 'm'),
+]
+
+# Kids Zone rows on the online site. US certification keeps films at G / PG.
+_KID_FILM = {'certification_country': 'US', 'certification.lte': 'PG', 'sort_by': 'popularity.desc', 'vote_count.gte': 50}
+KIDS_ROWS = [
+    ('Popüler Çocuk Filmleri', '/discover/movie', {'with_genres': 10751, **_KID_FILM}, 'm'),
+    ('Animasyon Filmleri', '/discover/movie', {'with_genres': 16, **_KID_FILM}, 'm'),
+    ('En Sevilen Animasyonlar', '/discover/movie',
+     {'with_genres': 16, **_KID_FILM, 'sort_by': 'vote_average.desc', 'vote_count.gte': 1000}, 'm'),
+    ('Çizgi Diziler', '/discover/tv', {'with_genres': 10762, 'sort_by': 'popularity.desc', 'vote_count.gte': 20}, 's'),
+    ('Aile Dizileri', '/discover/tv', {'with_genres': '16,10751', 'sort_by': 'popularity.desc', 'vote_count.gte': 20}, 's'),
+    ('Türk Çizgi Dizileri', '/discover/tv', {'with_genres': 10762, 'with_original_language': 'tr',
+                                            'sort_by': 'popularity.desc'}, 's'),
 ]
 
 # News, reality and talk shows aren't what the tab is for; adult titles never show.
@@ -136,16 +152,16 @@ def _results(path, kind, lang='tr', **params):
 
 
 def home_key(lang):
-    return 'online_home_en' if lang == 'en' else 'online_home'
+    return _db_key('home', lang)
 # Card posters and hero / detail backdrops; the web app asks for exactly these sizes.
 POSTER_SIZE, BACKDROP_SIZE = 'w342', 'w1280'
 PREFETCH_PAUSE = 0.5
 
 
-def _load_home(lang='tr'):
-    """The catalog saved by the last successful fetch, so it survives a restart without internet."""
+def _load_rows(name, lang='tr'):
+    """The rows saved by the last successful fetch, so they survive a restart without internet."""
     with session() as c:
-        r = c.execute("SELECT value FROM config WHERE key = ?", (home_key(lang),)).fetchone()
+        r = c.execute("SELECT value FROM config WHERE key = ?", (_db_key(name, lang),)).fetchone()
     try:
         saved = json.loads(r['value']) if r else None
         return (saved['at'], saved['rows']) if saved else None
@@ -153,20 +169,24 @@ def _load_home(lang='tr'):
         return None
 
 
-def _hk(lang):
-    return 'home_en' if lang == 'en' else 'home'
+def _db_key(name, lang):
+    return f"online_{name}" + ('_en' if lang == 'en' else '')
 
 
-def home(lang='tr'):
+def _hk(lang, name='home'):
+    return name + ('_en' if lang == 'en' else '')
+
+
+def _rows(name, defs, lang):
     with _cache_lock:
-        if _hk(lang) not in _cache:
-            saved = _load_home(lang)
+        if _hk(lang, name) not in _cache:
+            saved = _load_rows(name, lang)
             if saved:
-                _cache[_hk(lang)] = saved
+                _cache[_hk(lang, name)] = saved
 
     def fetch():
         with ThreadPoolExecutor(6) as pool:
-            jobs = [(title, pool.submit(_results, path, kind, lang, **params)) for title, path, params, kind in HOME_ROWS]
+            jobs = [(title, pool.submit(_results, path, kind, lang, **params)) for title, path, params, kind in defs]
             rows, failed = [], 0
             for title, job in jobs:
                 try:
@@ -176,13 +196,22 @@ def home(lang='tr'):
                     continue
                 if items:
                     rows.append({'title': ROW_EN.get(title, title) if lang == 'en' else title, 'items': items})
-        if failed == len(HOME_ROWS):
+        if failed == len(defs):
             raise metadata.NetworkError('TMDb')
         with session() as c:
             c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)",
-                      (home_key(lang), json.dumps({'at': time.time(), 'rows': rows}, ensure_ascii=False)))
+                      (_db_key(name, lang), json.dumps({'at': time.time(), 'rows': rows}, ensure_ascii=False)))
         return rows
-    return _cached(_hk(lang), HOME_MAX_AGE, fetch)
+    return _cached(_hk(lang, name), HOME_MAX_AGE, fetch)
+
+
+def home(lang='tr'):
+    return _rows('home', HOME_ROWS, lang)
+
+
+def kids(lang='tr'):
+    """Online rows for Kids Zone (online site): family and animation films rated G/PG in the US, kids' series."""
+    return _rows('kids', KIDS_ROWS, lang)
 
 
 def prefetch_images(rows):
@@ -203,6 +232,80 @@ def prefetch_images(rows):
 OFFLINE_RETRY = 600
 
 
+# ---------------------------------------------------------------- collections (online site's Collections page)
+# Film series (TMDb collections) that movies in the catalog belong to. Built in the background with the catalog and
+# kept on the server, so the Collections page never waits for TMDb.
+COLLECTION_PAUSE = 0.25
+
+
+def cols_key(lang):
+    return 'online_cols_en' if lang == 'en' else 'online_cols'
+
+
+def _config(c, key, default):
+    r = c.execute("SELECT value FROM config WHERE key = ?", (key,)).fetchone()
+    try:
+        return json.loads(r['value']) if r else default
+    except ValueError:
+        return default
+
+
+def collections(lang='tr'):
+    with session() as c:
+        return _config(c, cols_key(lang), {}).get('items', [])
+
+
+def refresh_collections(rows_by_lang):
+    """Finds the collections of the catalog's movies (each movie is looked up once, ever) and saves every collection
+    with at least two movies, parts in release order. Returns the images it should keep on the server."""
+    with session() as c:
+        movie_col = _config(c, 'online_movie_col', {})
+    tms = []
+    for rows in rows_by_lang.values():
+        for r in rows:
+            for it in r['items']:
+                if it['kind'] == 'm' and it['tm'] not in tms:
+                    tms.append(it['tm'])
+    for tm in tms:
+        if str(tm) in movie_col:
+            continue
+        try:
+            d = metadata.tmdb(f"/movie/{tm}", quick=True)
+        except metadata.NetworkError:
+            break  # offline: what was found so far is kept, the rest is looked up next time
+        movie_col[str(tm)] = ((d or {}).get('belongs_to_collection') or {}).get('id') or 0
+        time.sleep(COLLECTION_PAUSE)
+    with session() as c:
+        c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)",
+                  ('online_movie_col', json.dumps(movie_col)))
+    cids = []
+    for tm in tms:
+        cid = movie_col.get(str(tm))
+        if cid and cid not in cids:
+            cids.append(cid)
+    images = []
+    for lang in rows_by_lang:
+        out = []
+        for cid in cids:
+            d = metadata.tmdb(f"/collection/{cid}", quick=True, language=tm_lang(lang))
+            time.sleep(COLLECTION_PAUSE)
+            if not d:
+                continue
+            parts = sorted((p for p in d.get('parts') or [] if wanted(p) and p.get('release_date')),
+                           key=lambda p: p['release_date'])
+            if len(parts) < 2:
+                continue
+            col = {'id': cid, 'name': d.get('name') or '', 'ov': d.get('overview') or '',
+                   'op': d.get('poster_path') or '', 'ob': d.get('backdrop_path') or '',
+                   'parts': [item(p, 'm', lang) for p in parts]}
+            out.append(col)
+            images.append({'items': [{'op': col['op'], 'ob': col['ob']}] + col['parts']})
+        with session() as c:
+            c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)",
+                      (cols_key(lang), json.dumps({'at': time.time(), 'items': out}, ensure_ascii=False)))
+    return images
+
+
 def _home_age():
     with _cache_lock:
         hit = _cache.get('home_en' if 'home_en' in _cache and 'home' not in _cache else 'home')
@@ -216,9 +319,13 @@ def warm_loop():
     while True:
         try:
             if TMDB_KEY:
-                n = prefetch_images(home())
+                tr, en = home(), home('en')
+                n = prefetch_images(tr)
                 # The English catalog shares most images; only what the Turkish one lacks is downloaded.
-                n += prefetch_images(home('en'))
+                n += prefetch_images(en)
+                if PUBLIC:
+                    n += prefetch_images(kids()) + prefetch_images(kids('en'))
+                    n += prefetch_images(refresh_collections({'tr': tr, 'en': en}))
                 if n:
                     print(f"Online: {n} poster indirildi")
         except Unavailable:

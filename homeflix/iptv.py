@@ -18,7 +18,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import requests
 
-from .config import DATA_DIR, USER_AGENT
+from .config import DATA_DIR, PUBLIC, USER_AGENT
 from .db import session
 
 IPTV_DIR = os.path.join(DATA_DIR, 'iptv')
@@ -114,7 +114,9 @@ def _check_url(url):
         raise IptvError('Bağlantı http:// ya da https:// ile başlamalı.')
     try:
         for info in socket.getaddrinfo(parts.hostname, None):
-            if ipaddress.ip_address(info[4][0].split('%')[0]).is_link_local:
+            ip = ipaddress.ip_address(info[4][0].split('%')[0])
+            # Online, the server's own and private addresses are refused too (nobody's IPTV lives there).
+            if ip.is_link_local or (PUBLIC and (ip.is_private or ip.is_loopback or ip.is_reserved)):
                 raise IptvError('Bu adres kullanılamaz.')
     except socket.gaierror:
         raise IptvError('Sunucu bulunamadı. Adresi kontrol edin.')
