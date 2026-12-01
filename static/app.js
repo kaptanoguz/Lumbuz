@@ -2380,7 +2380,7 @@ function clipGrid() {
 async function renderClips() {
   const view = $('#view');
   if (!CL.items && !CL.error) {
-    view.innerHTML = `<div class="page-head"><h1>${T('Müzik Klipleri')}</h1></div><div style="height:50vh;display:grid;place-items:center"><div class="spin" style="width:40px;height:40px;border-width:3px"></div></div>`;
+    view.innerHTML = `<div class="page-head"><h1>${T('Müzik')}</h1></div><div style="height:50vh;display:grid;place-items:center"><div class="spin" style="width:40px;height:40px;border-width:3px"></div></div>`;
     await loadClips();
     if (S.view === 'clips') renderClips();
     return;
@@ -2410,7 +2410,7 @@ async function renderClips() {
       <div class="cl-stage-content">
         <div class="cl-stage-top">
           <div>
-            <span class="cl-kicker">${icon('music')} ${T('MÜZİK MERKEZİ')}</span>
+            <span class="cl-kicker">${icon('music')} YOUTUBE MUSIC · LUMBUZ</span>
             <h1>${T('Müzik Klipleri')}</h1>
             <p class="cl-sub">${esc(statsText)}</p>
           </div>
@@ -4307,6 +4307,7 @@ function ensureYtModal() {
     m.id = 'yt-clip-modal';
     m.className = 'ytm-backdrop';
     m.innerHTML = `<div class="ytm-shell" role="dialog" aria-modal="true">
+      <div class="ytm-bg-art" id="ytm-bg-art"></div>
       <div class="ytm-main">
         <div class="ytm-topbar">
           <div class="ytm-now">
@@ -4328,10 +4329,13 @@ function ensureYtModal() {
       </div>
       <aside class="ytm-queue">
         <div class="ytm-qhead">
-          <h4>${T('Sıradaki Klipler')}</h4>
-          <span id="ytm-qcount"></span>
+          <div class="ytm-qtabs">
+            <button type="button" class="ytm-qtab active" data-ytm-tab="queue">${T('Sıradakiler')} <span id="ytm-qcount"></span></button>
+            <button type="button" class="ytm-qtab" data-ytm-tab="lyrics">${T('Şarkı Sözleri')}</button>
+          </div>
         </div>
         <div class="ytm-qlist" id="ytm-qlist"></div>
+        <div class="ytm-lyrics" id="ytm-lyrics" hidden></div>
       </aside>
     </div>`;
     document.body.appendChild(m);
@@ -4351,6 +4355,15 @@ function ensureYtModal() {
           const cur = _ytState.queue[_ytState.idx];
           if (cur) triggerYtDownload(cur.vid, cur.artist, cur.title, act);
         }
+        return;
+      }
+      const tabBtn = e.target.closest('[data-ytm-tab]');
+      if (tabBtn) {
+        const t = tabBtn.dataset.ytmTab;
+        $$('.ytm-qtab', m).forEach(b => b.classList.toggle('active', b === tabBtn));
+        const ql = $('#ytm-qlist'), ly = $('#ytm-lyrics');
+        if (ql) ql.hidden = (t !== 'queue');
+        if (ly) ly.hidden = (t !== 'lyrics');
         return;
       }
       const qitem = e.target.closest('[data-ytm-jump]');
@@ -4407,9 +4420,11 @@ async function playYtAt(newIdx, exact = false) {
     _ytState.idx = (newIdx + q.length) % q.length;
   }
   const cur = q[_ytState.idx];
-  const tEl = $('#ytm-title'), aEl = $('#ytm-artist'), dlBtn = $('#ytm-dl-btn');
+  const tEl = $('#ytm-title'), aEl = $('#ytm-artist'), dlBtn = $('#ytm-dl-btn'), bgEl = $('#ytm-bg-art');
   if (tEl) tEl.textContent = cur.title;
   if (aEl) aEl.textContent = cur.artist;
+  if (bgEl) bgEl.style.backgroundImage = cur.thumb ? `url("${cur.thumb}")` : 'none';
+  loadYtLyrics(cur);
   if (dlBtn) {
     const st = _ytState.dlStatus[cur.vid] || '';
     dlBtn.disabled = st === 'downloading' || st === 'done';
@@ -4559,3 +4574,29 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
   }
 }, true);
+
+
+const _ytLyricsCache = new Map();
+async function loadYtLyrics(cur) {
+  const box = $('#ytm-lyrics');
+  if (!box || !cur) return;
+  const key = `${cur.artist}::${cur.title}`;
+  if (_ytLyricsCache.has(key)) { box.innerHTML = _ytLyricsCache.get(key); return; }
+  box.innerHTML = `<div class="ytm-ly-empty"><div class="spin"></div><span>${T('Şarkı sözleri aranıyor...')}</span></div>`;
+  try {
+    const qs = new URLSearchParams({ artist_name: cur.artist || '', track_name: cur.title || '' });
+    const r = await fetch('https://lrclib.net/api/get?' + qs.toString());
+    if (!r.ok) throw new Error('not found');
+    const d = await r.json();
+    const raw = (d.plainLyrics || (d.syncedLyrics || '').replace(/\[\d{2}:\d{2}\.\d{2,3}\]\s*/g, '')).trim();
+    const html = raw
+      ? `<div class="ytm-ly-text">${esc(raw).replace(/\n/g, '<br>')}</div>`
+      : `<div class="ytm-ly-empty">${T('Bu parça için şarkı sözü bulunamadı.')}</div>`;
+    _ytLyricsCache.set(key, html);
+    if ($('#ytm-title')?.textContent === cur.title) box.innerHTML = html;
+  } catch {
+    const html = `<div class="ytm-ly-empty">${T('Bu parça için şarkı sözü bulunamadı.')}</div>`;
+    _ytLyricsCache.set(key, html);
+    if ($('#ytm-title')?.textContent === cur.title) box.innerHTML = html;
+  }
+}
