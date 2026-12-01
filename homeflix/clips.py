@@ -13,7 +13,7 @@ from collections import Counter
 
 from . import clipmeta, state
 from .config import THUMBS_DIR, VIDEO_EXTS
-from .db import library_dirs, session
+from .db import library_dirs, load_settings, session
 from .names import fold
 
 CLIP_THUMBS = os.path.join(THUMBS_DIR, 'clips')
@@ -364,7 +364,7 @@ def yt_stream_url(vid):
 
 
 def _clip_target_dir():
-    dirs = library_dirs("clips")
+    dirs = library_dirs(load_settings(), "music")
     if dirs:
         for d in dirs:
             if os.path.isdir(d) and os.access(d, os.W_OK):
@@ -397,7 +397,7 @@ def yt_download_async(vid, artist="", title=""):
     def _run():
         cmd = [
             _ytdlp_bin(),
-            "-f", "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4][height<=1080]/best",
+            "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
             "--merge-output-format", "mp4",
             "--sponsorblock-remove", "sponsor,intro,outro,selfpromo,music_offtopic",
             "--no-playlist", "--no-warnings",
@@ -405,15 +405,18 @@ def yt_download_async(vid, artist="", title=""):
             f"https://www.youtube.com/watch?v={vid}",
         ]
         try:
-            subprocess.check_call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300)
+            proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=300)
+            if proc.returncode != 0:
+                err_lines = [l.strip() for l in (proc.stderr or "").splitlines() if "ERROR" in l]
+                raise RuntimeError(err_lines[-1] if err_lines else (proc.stderr or f"exit {proc.returncode}")[-140:])
             _yt_downloads[vid]["status"] = "done"
             try:
-                scan()
+                scan(load_settings())
             except Exception:
                 pass
         except Exception as ex:
             _yt_downloads[vid]["status"] = "error"
-            _yt_downloads[vid]["error"] = str(ex)[:140]
+            _yt_downloads[vid]["error"] = str(ex)[:180]
 
     threading.Thread(target=_run, daemon=True).start()
     return {"ok": True, "status": "downloading"}
