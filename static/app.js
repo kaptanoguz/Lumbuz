@@ -2720,13 +2720,26 @@ function renderOnlineDetail(it, data) {
   let actions, resumeNote = '';
   const localBtn = local ? `<button class="btn btn-ghost" data-open="${local}">${icon('film')}${T('Kütüphanede Aç')}</button>` : '';
   if (it.kind === 'om') {
-    const prog = data?.progress;
-    const resume = prog && !prog[2] && prog[0] > 30;
-    actions = `<button class="btn btn-play" data-oplay="m:${tm}">${icon('play', 'fill')}${T(resume ? 'Devam Et' : 'Oynat')}</button>
-      ${resume ? `<button class="btn btn-ghost" data-oplay="m:${tm}" data-from="0">${icon('refresh')}${T('Baştan Başla')}</button>` : ''}${listButton(it)}${localBtn}`;
-    if (resume && prog[1]) resumeNote = `<div class="resume-note"><div class="progress-line"><i style="width:${clamp(prog[0] / prog[1] * 100, 2, 100)}%"></i></div>${fmtLeft(prog[0], prog[1])}</div>`;
+    if (local) {
+      const lit = itemByKey(local);
+      const lprog = lit ? movieProgress(lit) : null;
+      const lresume = lprog && !lprog[2] && lprog[0] > 30;
+      actions = `<button class="btn btn-play" data-play="${local}"${lresume ? ` data-from="${lprog[0]}"` : ''}>${icon('play', 'fill')}${T(lresume ? 'Devam Et' : 'Oynat')}</button>
+        ${lresume ? `<button class="btn btn-ghost" data-play="${local}" data-from="0">${icon('refresh')}${T('Baştan Başla')}</button>` : ''}${listButton(it)}${localBtn}<button class="btn btn-ghost" data-oplay="m:${tm}">${icon('globe')}${T('Online İzle')}</button>`;
+      if (lresume && lprog[1]) resumeNote = `<div class="resume-note"><div class="progress-line"><i style="width:${clamp(lprog[0] / lprog[1] * 100, 2, 100)}%"></i></div>${fmtLeft(lprog[0], lprog[1])}</div>`;
+    } else {
+      const prog = data?.progress;
+      const resume = prog && !prog[2] && prog[0] > 30;
+      actions = `<button class="btn btn-play" data-oplay="m:${tm}">${icon('play', 'fill')}${T(resume ? 'Devam Et' : 'Oynat')}</button>
+        ${resume ? `<button class="btn btn-ghost" data-oplay="m:${tm}" data-from="0">${icon('refresh')}${T('Baştan Başla')}</button>` : ''}${listButton(it)}`;
+      if (resume && prog[1]) resumeNote = `<div class="resume-note"><div class="progress-line"><i style="width:${clamp(prog[0] / prog[1] * 100, 2, 100)}%"></i></div>${fmtLeft(prog[0], prog[1])}</div>`;
+    }
   } else {
-    actions = `<button class="btn btn-play" id="series-play" data-oplay="">${icon('play', 'fill')}${T('Oynat')}</button>${listButton(it)}${localBtn}`;
+    if (local) {
+      actions = `<button class="btn btn-play" data-open="${local}">${icon('play', 'fill')}${T('Kütüphaneden İzle')}</button>${listButton(it)}<button class="btn btn-ghost" id="series-play" data-oplay="">${icon('globe')}${T('Online İzle')}</button>`;
+    } else {
+      actions = `<button class="btn btn-play" id="series-play" data-oplay="">${icon('play', 'fill')}${T('Oynat')}</button>${listButton(it)}`;
+    }
   }
   actions += trailerButton(`tmdb:${it.kind === 'om' ? 'm' : 's'}:${tm}`);
   if (it.kind === 'os') actions += '<span id="follow-slot"></span>';
