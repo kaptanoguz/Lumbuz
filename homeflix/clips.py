@@ -248,12 +248,17 @@ _YT_STREAM_TTL = 900
 
 YT_CATEGORIES = {
     "trend": ("Güncel Trendler", "ytsearch24:türkçe yeni müzik klipleri 2026 official video"),
-    "pop": ("Türkçe Pop", "ytsearch24:türkçe pop hit klipler official video"),
-    "rap": ("Türkçe Rap", "ytsearch24:türkçe rap yeni klipler official video"),
+    "pop": ("Türkçe Pop", "ytsearch24:türkçe pop hit şarkılar official music video"),
+    "rap": ("Türkçe Rap", "ytsearch24:türkçe rap hit klipler official video"),
     "rock": ("Rock & Alternatif", "ytsearch24:türkçe rock alternatif müzik klip"),
     "global": ("Global Hit", "ytsearch24:global top hits 2026 official music video"),
     "nostalgia": ("90'lar & 2000'ler", "ytsearch24:90lar 2000ler türkçe pop klipler"),
-    "live": ("Akustik & Canlı", "ytsearch24:türkçe akustik canlı performans klip"),
+    "energize": ("Enerjik", "ytsearch24:enerjik hareketli türkçe yabancı hit şarkılar"),
+    "workout": ("Antrenman", "ytsearch24:workout gym motivation music hits"),
+    "chill": ("Rahatla", "ytsearch24:chill lofi akustik türkçe rahatlatıcı şarkılar"),
+    "party": ("Parti", "ytsearch24:club party dance hits music video"),
+    "romance": ("Romantik", "ytsearch24:türkçe slow romantik aşk şarkıları klip"),
+    "focus": ("Odaklan", "ytsearch24:focus instrumental ambient study music"),
 }
 
 
