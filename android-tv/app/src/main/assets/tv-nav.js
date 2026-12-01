@@ -203,4 +203,191 @@
       cur.click();
     }
   }, true);
+
+  if (window.LumbuzApp) {
+    (function setupServerSwitcher() {
+      var ONLINE_URL = 'https://lumbuz.stream';
+      var LOCAL_TV_URL = 'https://tv.lumbuz.stream';
+
+      function isEn() {
+        return typeof LANG !== 'undefined' && LANG === 'en';
+      }
+
+      function escHtml(s) {
+        return String(s == null ? '' : s)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function curServer() {
+        var raw = '';
+        try { raw = window.LumbuzApp.getServerUrl(); } catch (e) {}
+        if (!raw) raw = location.origin || '';
+        return String(raw).replace(/\/+$/, '');
+      }
+
+      function sameServer(a, b) {
+        return String(a || '').replace(/\/+$/, '').toLowerCase() ===
+          String(b || '').replace(/\/+$/, '').toLowerCase();
+      }
+
+      function hostOf(u) {
+        return String(u || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '') || u;
+      }
+
+      function svgIcon(id, cls) {
+        return '<svg class="icon' + (cls ? ' ' + cls : '') + '"><use href="#i-' + id + '"/></svg>';
+      }
+
+      function rowHtml(ic, title, sub, attrs, on, endIc) {
+        return '<button class="st-row' + (on ? ' on' : '') + '" ' + attrs + '>' +
+          (ic ? '<span class="st-ri">' + svgIcon(ic) + '</span>' : '') +
+          '<span class="st-rt"><b>' + title + '</b>' +
+          (sub ? '<small>' + sub + '</small>' : '') + '</span>' +
+          (endIc ? svgIcon(endIc, 'st-end') : '') +
+          '</button>';
+      }
+
+      function closestAttr(el, attr) {
+        while (el && el.nodeType === 1) {
+          if (el.hasAttribute(attr)) return el;
+          el = el.parentElement;
+        }
+        return null;
+      }
+
+      function renderAppServerPanel() {
+        var en = isEn();
+        var cur = curServer();
+        var onOnline = sameServer(cur, ONLINE_URL);
+        var onLocal = sameServer(cur, LOCAL_TV_URL);
+        return '<div class="st-tiles one"><div class="st-tile">' +
+          '<small>' + escHtml(en ? 'Active server' : 'Aktif sunucu') + '</small>' +
+          '<b class="st-mono">' + escHtml(cur) + '</b>' +
+          '</div></div>' +
+          '<h4 class="st-gl">' + escHtml(en ? 'Preset servers' : 'Hazır sunucular') + '</h4>' +
+          rowHtml(
+            'globe',
+            '<span class="st-mono">lumbuz.stream</span>',
+            escHtml(en ? 'Online server (Default)' : 'Online sunucu (Varsayılan)'),
+            'data-app-server="' + ONLINE_URL + '"',
+            onOnline,
+            onOnline ? 'check' : 'right'
+          ) +
+          rowHtml(
+            'tv',
+            '<span class="st-mono">tv.lumbuz.stream</span>',
+            escHtml(en ? 'Local / TV server' : 'Yerel / TV sunucusu'),
+            'data-app-server="' + LOCAL_TV_URL + '"',
+            onLocal,
+            onLocal ? 'check' : 'right'
+          ) +
+          '<h4 class="st-gl">' + escHtml(en ? 'Other options' : 'Diğer seçenekler') + '</h4>' +
+          rowHtml(
+            'settings',
+            escHtml(en ? 'Enter custom server address' : 'Özel sunucu adresi gir'),
+            escHtml(en ? 'Type another domain name or local IP address.' : 'Farklı bir alan adı veya yerel IP adresi yazın.'),
+            'data-app-server-custom="1"',
+            false,
+            'right'
+          ) +
+          rowHtml(
+            'wifi',
+            escHtml(en ? 'Find automatically on home network' : 'Ev ağında otomatik bul'),
+            escHtml(en ? 'Search for local Lumbuz servers on the same Wi-Fi.' : 'Aynı Wi-Fi ağındaki yerel Lumbuz sunucularını arar.'),
+            'data-app-server-discover="1"',
+            false,
+            'right'
+          ) +
+          '<p class="st-hint">' +
+          escHtml(en
+            ? 'Default server is https://lumbuz.stream. Your choice is saved on this device.'
+            : 'Varsayılan sunucu https://lumbuz.stream adresidir. Seçiminiz bu cihazda hatırlanır.') +
+          '</p>';
+      }
+
+      if (typeof window.stCats === 'function' && typeof ST_PANELS === 'object' && ST_PANELS && !ST_PANELS.app_server) {
+        var origStCats = window.stCats;
+        window.stCats = function () {
+          var cats = origStCats() || [];
+          var en = isEn();
+          var i;
+          for (i = 0; i < cats.length; i++) {
+            if (cats[i] && cats[i][0] === 'app_server') return cats;
+          }
+          return [[
+            'app_server',
+            'globe',
+            en ? 'Server' : 'Sunucu',
+            en ? 'Choose which Lumbuz server this app connects to.' : 'Uygulamanın bağlanacağı Lumbuz sunucusunu seçin.'
+          ]].concat(cats);
+        };
+        ST_PANELS.app_server = renderAppServerPanel;
+      }
+
+      if (!window.__lzServerClick) {
+        window.__lzServerClick = true;
+        document.addEventListener('click', function (e) {
+          var b = closestAttr(e.target, 'data-app-server');
+          if (b) {
+            e.stopPropagation();
+            window.LumbuzApp.setServerUrl(b.getAttribute('data-app-server'));
+            return;
+          }
+          if (closestAttr(e.target, 'data-app-server-custom')) {
+            e.stopPropagation();
+            window.LumbuzApp.openAddressDialog();
+            return;
+          }
+          if (closestAttr(e.target, 'data-app-server-discover')) {
+            e.stopPropagation();
+            window.LumbuzApp.discoverServers();
+            return;
+          }
+          if (closestAttr(e.target, 'data-app-server-dialog')) {
+            e.stopPropagation();
+            window.LumbuzApp.openServerDialog();
+          }
+        });
+      }
+
+      var sheet = document.getElementById('settings-sheet');
+      if (sheet && typeof MutationObserver === 'function') {
+        var obs = new MutationObserver(function () {
+          var hasTab = sheet.querySelector('[data-st-cat="app_server"]');
+          var body = sheet.querySelector('#st-panel .st-body');
+          if (!hasTab && body && !document.getElementById('lz-server-fallback')) {
+            var wrap = document.createElement('div');
+            var en = isEn();
+            wrap.innerHTML = rowHtml(
+              'globe',
+              escHtml(en ? 'App Server' : 'Uygulama Sunucusu'),
+              '<span class="st-mono">' + escHtml(hostOf(curServer())) + '</span>',
+              'id="lz-server-fallback" data-app-server-dialog="1"',
+              false,
+              'right'
+            );
+            if (wrap.firstChild) body.insertBefore(wrap.firstChild, body.firstChild);
+          }
+        });
+        obs.observe(sheet, { childList: true, subtree: true });
+      }
+
+      var loginForm = document.querySelector('form[action="/login"]');
+      if (loginForm && !document.getElementById('lz-server-btn')) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'lz-server-btn';
+        btn.style.cssText = 'background:#16161d;color:#d4d4d8;border:2px solid #333;font-weight:500;font-size:15px';
+        btn.textContent = (isEn() ? 'Change server' : 'Sunucu değiştir') + ' · ' + hostOf(curServer());
+        btn.addEventListener('click', function () {
+          window.LumbuzApp.openServerDialog();
+        });
+        loginForm.appendChild(btn);
+      }
+    })();
+  }
 })();

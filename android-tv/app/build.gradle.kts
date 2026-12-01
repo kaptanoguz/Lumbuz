@@ -2,8 +2,8 @@ plugins {
     id("com.android.application")
 }
 
-// Sunucu adresi: gradle assembleDebug -PserverUrl=http://10.1.5.74:5000
-val serverUrl: String = (project.findProperty("serverUrl") as String?) ?: "http://10.1.5.74:5000"
+// Sunucu adresi: gradle assembleDebug -PserverUrl=https://lumbuz.stream
+val serverUrl: String = (project.findProperty("serverUrl") as String?) ?: "https://lumbuz.stream"
 
 android {
     namespace = "com.kaptanoguz.homeflix.tv"
@@ -13,8 +13,8 @@ android {
         applicationId = "com.kaptanoguz.homeflix.tv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
         buildConfigField("String", "DEFAULT_URL", "\"$serverUrl\"")
     }
 

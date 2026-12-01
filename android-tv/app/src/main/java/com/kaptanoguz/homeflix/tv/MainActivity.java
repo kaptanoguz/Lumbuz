@@ -2,7 +2,10 @@ package com.kaptanoguz.homeflix.tv;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.UiModeManager;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
@@ -13,6 +16,8 @@ import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.Gravity;
 import android.view.View;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -36,11 +41,17 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
 
     private static final String PREFS = "homeflix_tv";
     private static final String KEY_URL = "server_url";
+    private static final String KEY_PREF_VERSION = "pref_version";
+    private static final int PREF_VERSION = 2;
+
+    private static final String URL_ONLINE = "https://lumbuz.stream";
+    private static final String URL_LOCAL_TV = "https://tv.lumbuz.stream";
 
     private FrameLayout root;
     private WebView web;
@@ -54,6 +65,7 @@ public class MainActivity extends Activity {
     private TextView offlineView;
     private boolean offline;
     private boolean loadFailed;
+    private boolean clearHistoryOnLoad;
     private boolean searching;
     private boolean searchedThisOutage;
 
@@ -67,7 +79,7 @@ public class MainActivity extends Activity {
     }
 
     private static final int RETRY_MS = 5000;
-    private static final String ADDRESS_HINT = "Bilgisayarın adresini girin (örn. 10.1.5.74:5000)";
+    private static final String ADDRESS_HINT = "Sunucu adresini girin (örn. tv.lumbuz.stream veya 10.1.5.74:5000)";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -86,8 +98,8 @@ public class MainActivity extends Activity {
         offlineView.setGravity(Gravity.CENTER);
         offlineView.setPadding(48, 0, 48, 0);
         offlineView.setVisibility(View.GONE);
-        // Telefonda kumanda yok: bağlantı ekranına dokunmak adres penceresini açar.
-        offlineView.setOnClickListener(v -> showAddressDialog(ADDRESS_HINT));
+        // Telefonda kumanda yok: bağlantı ekranına dokunmak sunucu seçim penceresini açar.
+        offlineView.setOnClickListener(v -> showServerDialog());
         root.addView(offlineView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
@@ -95,14 +107,23 @@ public class MainActivity extends Activity {
 
         navJs = readAsset("tv-nav.js");
         setupWebView();
-        // İlk açılışta sunucu önce ağda aranır; bulunamazsa adres bir kez sorulur, sonra kayıtlı adres kullanılır.
-        if (hasSavedUrl()) {
-            load(currentUrl());
-        } else {
-            showStatus("LUMBUZ\n\nAğda Lumbuz sunucusu aranıyor…");
-            discover(servers -> pickServer(servers,
-                    "Ağda Lumbuz sunucusu bulunamadı. Lumbuz'un çalıştığı bilgisayarın adresini girin. Bir kez sorulur, sonra hatırlanır."));
+        // İlk açılışta (ve v1.4 öncesi sürümlerden güncellemede) varsayılan olarak https://lumbuz.stream açılır;
+        // kullanıcının sonradan seçtiği adres (ör. https://tv.lumbuz.stream) hatırlanır.
+        if (prefs().getInt(KEY_PREF_VERSION, 0) < PREF_VERSION) {
+            prefs().edit()
+                    .putString(KEY_URL, BuildConfig.DEFAULT_URL)
+                    .putInt(KEY_PREF_VERSION, PREF_VERSION)
+                    .apply();
         }
+        load(currentUrl());
+    }
+
+    private boolean isTvDevice() {
+        UiModeManager ui = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+        if (ui != null && ui.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+            return true;
+        }
+        return getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
     }
 
     private void setupWebView() {
@@ -111,21 +132,32 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " HomeflixTV");
+        s.setUserAgentString(s.getUserAgentString() + (isTvDevice() ? " HomeflixTV LumbuzTV" : " LumbuzAndroid"));
+
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(web, true);
 
         web.setBackgroundColor(Color.BLACK);
         web.setKeepScreenOn(true);
         web.setFocusable(true);
         web.setFocusableInTouchMode(true);
         web.requestFocus();
+        web.addJavascriptInterface(new AppBridge(), "LumbuzApp");
 
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
                 // Lumbuz menü ve oynatıcıyı açarken geçmişe kayıt ekler (history.pushState) ve WebView bunu da
-                // sayfa yüklendi diye bildirir; bu yüzden burada geçmiş silinmemeli, yoksa X / geri oku çalışmaz.
+                // sayfa yüklendi diye bildirir; bu yüzden burada normalde geçmiş silinmemeli, yoksa X / geri oku çalışmaz.
+                // Yalnızca sunucu değiştirildiğinde önceki sunucunun geçmişi temizlenir.
                 if (loadFailed) return;
                 hideOffline();
+                if (clearHistoryOnLoad) {
+                    clearHistoryOnLoad = false;
+                    view.clearHistory();
+                }
+                CookieManager.getInstance().flush();
                 view.evaluateJavascript(navJs, null);  // tv-nav.js kendini bir kez kurar
             }
 
@@ -174,14 +206,46 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(chrome);
     }
 
-    // ---- Sunucu adresi ----
+    // ---- Sunucu adresi ve web köprüsü ----
+
+    public final class AppBridge {
+        @JavascriptInterface
+        public String getServerUrl() {
+            return currentUrl();
+        }
+
+        @JavascriptInterface
+        public boolean isTv() {
+            return isTvDevice();
+        }
+
+        @JavascriptInterface
+        public void setServerUrl(String url) {
+            handler.post(() -> {
+                String u = normalizeUrl(url);
+                Toast.makeText(MainActivity.this, "Bağlanılıyor: " + displayHost(u), Toast.LENGTH_SHORT).show();
+                useUrl(u);
+            });
+        }
+
+        @JavascriptInterface
+        public void openServerDialog() {
+            handler.post(() -> showServerDialog());
+        }
+
+        @JavascriptInterface
+        public void openAddressDialog() {
+            handler.post(() -> showAddressDialog(ADDRESS_HINT));
+        }
+
+        @JavascriptInterface
+        public void discoverServers() {
+            handler.post(() -> startDiscovery());
+        }
+    }
 
     private SharedPreferences prefs() {
         return getSharedPreferences(PREFS, MODE_PRIVATE);
-    }
-
-    private boolean hasSavedUrl() {
-        return prefs().contains(KEY_URL);
     }
 
     private String currentUrl() {
@@ -194,26 +258,26 @@ public class MainActivity extends Activity {
         web.loadUrl(url);
     }
 
-    // Bilgisayar uykuda ya da sunucu yeniden başlıyor olabilir: adresi yeniden sormak yerine kayıtlı adresi
-    // sessizce tekrar dener. Mesaj WebView'in üstünde ayrı bir katmanda durur, tarayıcı geçmişine girmez.
-    // Bu ekranda OK / MENU tuşu ya da ekrana dokunmak adres penceresini açar.
+    // Sunucuya geçici olarak ulaşılamıyorsa adresi silmek yerine kayıtlı adresi sessizce tekrar dener.
+    // Mesaj WebView'in üstünde ayrı bir katmanda durur, tarayıcı geçmişine girmez.
+    // Bu ekranda OK / MENU tuşu ya da ekrana dokunmak sunucu seçim penceresini açar.
     private void showOffline() {
         offline = true;
-        String host = Uri.parse(currentUrl()).getAuthority();
+        String host = displayHost(currentUrl());
         offlineView.setText("LUMBUZ\n\n" + host + " adresine bağlanılamıyor.\n"
-                + "Bilgisayar açık mı? 5 saniye içinde tekrar denenecek.\n\n"
-                + "Adresi değiştirmek için OK tuşuna basın ya da ekrana dokunun.");
+                + "Bağlantınızı kontrol edin. 5 saniye içinde tekrar denenecek.\n\n"
+                + "Sunucu değiştirmek için OK tuşuna basın ya da ekrana dokunun.");
         offlineView.setVisibility(View.VISIBLE);
         handler.removeCallbacks(retry);
         handler.postDelayed(retry, RETRY_MS);
-        // Bilgisayarın adresi değişmiş olabilir (modem yeni IP vermiş): bir kez ağda aranır, bulunursa oraya geçilir.
-        if (!searchedThisOutage) {
+        // Yalnızca yerel http:// adresi kullanılıyorsa (modem yeni IP vermiş olabilir) bir kez ağda aranır.
+        if (!searchedThisOutage && currentUrl().startsWith("http://")) {
             searchedThisOutage = true;
-            // Ağda birden fazla Lumbuz varsa kendiliğinden geçmez; OK > "Otomatik bul" ile seçilir.
+            // Ağda birden fazla Lumbuz varsa kendiliğinden geçmez; OK > "Ev ağında otomatik bul" ile seçilir.
             discover(servers -> {
                 if (servers.size() != 1 || !offline) return;
                 String url = servers.get(0)[0];
-                if (!url.equals(currentUrl())) useUrl(url);
+                if (!sameUrl(url, currentUrl())) useUrl(url);
             });
         }
     }
@@ -225,8 +289,59 @@ public class MainActivity extends Activity {
     }
 
     private void useUrl(String url) {
-        prefs().edit().putString(KEY_URL, url).apply();
+        prefs().edit()
+                .putString(KEY_URL, url)
+                .putInt(KEY_PREF_VERSION, PREF_VERSION)
+                .apply();
+        clearHistoryOnLoad = true;
+        web.stopLoading();
         load(url);
+    }
+
+    private void showServerDialog() {
+        if (dialog != null && dialog.isShowing()) return;
+        handler.removeCallbacks(retry);
+        String cur = currentUrl();
+        String[] items = new String[]{
+                (sameUrl(cur, URL_ONLINE) ? "✓ " : "") + "lumbuz.stream  (Online · Varsayılan)",
+                (sameUrl(cur, URL_LOCAL_TV) ? "✓ " : "") + "tv.lumbuz.stream  (Yerel / TV)",
+                "Özel sunucu adresi gir…",
+                "Ev ağında otomatik bul"
+        };
+        AlertDialog shown = new AlertDialog.Builder(this)
+                .setTitle("Sunucu seç")
+                .setItems(items, (d, i) -> {
+                    dialog = null;
+                    if (i == 0) useUrl(URL_ONLINE);
+                    else if (i == 1) useUrl(URL_LOCAL_TV);
+                    else if (i == 2) showAddressDialog(ADDRESS_HINT);
+                    else startDiscovery();
+                })
+                .setNegativeButton("Kapat", (d, w) -> {
+                    if (offline) load(currentUrl());
+                })
+                .setOnCancelListener(d -> {
+                    if (offline) load(currentUrl());
+                })
+                .show();
+        shown.setOnDismissListener(d -> {
+            if (dialog == shown) dialog = null;
+        });
+        dialog = shown;
+    }
+
+    private void startDiscovery() {
+        if (dialog != null && dialog.isShowing()) {
+            dialog.dismiss();
+            dialog = null;
+        }
+        showStatus("LUMBUZ\n\nAğda Lumbuz sunucusu aranıyor…");
+        discover(servers -> {
+            if (servers.size() == 1) {
+                Toast.makeText(this, "Bulundu: " + servers.get(0)[1], Toast.LENGTH_SHORT).show();
+            }
+            pickServer(servers, "Ağda Lumbuz sunucusu bulunamadı. Bilgisayar açık ve aynı ağda mı? Adresi elle de girebilirsiniz.");
+        });
     }
 
     // Tek sunucu bulunduysa ona bağlanır, birden fazlaysa hangisi olduğunu sorar, hiç yoksa adres sorar.
@@ -242,18 +357,24 @@ public class MainActivity extends Activity {
         if (dialog != null && dialog.isShowing()) return;
         String[] labels = new String[servers.size()];
         for (int i = 0; i < labels.length; i++) {
-            labels[i] = servers.get(i)[1] + "  (" + Uri.parse(servers.get(i)[0]).getAuthority() + ")";
+            labels[i] = servers.get(i)[1] + "  (" + displayHost(servers.get(i)[0]) + ")";
         }
         handler.removeCallbacks(retry);
-        dialog = new AlertDialog.Builder(this)
+        AlertDialog shown = new AlertDialog.Builder(this)
                 .setTitle("Hangi Lumbuz'a bağlanılsın?")
                 .setItems(labels, (d, i) -> useUrl(servers.get(i)[0]))
                 .setNegativeButton("Adresi elle gir", (d, w) -> {
                     dialog = null;
                     showAddressDialog(ADDRESS_HINT);
                 })
-                .setOnCancelListener(d -> load(currentUrl()))
+                .setOnCancelListener(d -> {
+                    if (offline) load(currentUrl());
+                })
                 .show();
+        shown.setOnDismissListener(d -> {
+            if (dialog == shown) dialog = null;
+        });
+        dialog = shown;
     }
 
     // Tek bir UDP yayını gönderir ("HOMEFLIX?"); ağdaki Lumbuz sunucusu "HOMEFLIX <port> <ad>" diye cevap verir (mesajlar eski adla kaldı, eski sürümlerle uyumlu olsun diye).
@@ -303,7 +424,7 @@ public class MainActivity extends Activity {
                 searching = false;
                 cb.on(found);
             });
-        }, "homeflix-discovery").start();
+        }, "lumbuz-discovery").start();
     }
 
     private List<InetAddress> broadcastAddresses() {
@@ -329,15 +450,69 @@ public class MainActivity extends Activity {
         web.requestFocus();
     }
 
+    private static boolean isIpOrLocalhost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(Locale.ROOT);
+        return "localhost".equals(h) || h.matches("^\\d{1,3}(\\.\\d{1,3}){3}$");
+    }
+
     private String normalizeUrl(String raw) {
+        if (raw == null) return currentUrl();
         String u = raw.trim();
         if (u.isEmpty()) return currentUrl();
-        if (!u.contains("://")) u = "http://" + u;
-        Uri uri = Uri.parse(u);
-        if ("http".equals(uri.getScheme()) && uri.getPort() == -1 && uri.getHost() != null) {
-            u = "http://" + uri.getHost() + ":5000" + (uri.getPath() == null ? "" : uri.getPath());
+        String lower = u.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("javascript:") || lower.startsWith("file:")
+                || lower.startsWith("data:") || lower.startsWith("content:")) {
+            return currentUrl();
         }
-        return u;
+        if (u.contains("://")) {
+            Uri check = Uri.parse(u);
+            String scheme = check.getScheme();
+            if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
+                return currentUrl();
+            }
+            u = ("http".equalsIgnoreCase(scheme) ? "http://" : "https://") + u.substring(u.indexOf("://") + 3);
+        } else {
+            int slash = u.indexOf('/');
+            String authority = slash >= 0 ? u.substring(0, slash) : u;
+            String lowerAuth = authority.toLowerCase(Locale.ROOT);
+            boolean localOrIp = authority.matches("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?$")
+                    || "localhost".equals(lowerAuth)
+                    || lowerAuth.startsWith("localhost:")
+                    || authority.contains(":");
+            u = (localOrIp ? "http://" : "https://") + u;
+        }
+        Uri uri = Uri.parse(u);
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (host == null || host.isEmpty() || host.contains(" ")) return currentUrl();
+        int port = uri.getPort();
+        String path = uri.getPath();
+        if (path == null || "/".equals(path)) path = "";
+        if ("http".equals(scheme) && port == -1 && isIpOrLocalhost(host)) {
+            port = 5000;
+        }
+        StringBuilder out = new StringBuilder();
+        out.append(scheme).append("://").append(host);
+        if (port != -1) out.append(':').append(port);
+        out.append(path);
+        if (uri.getQuery() != null && !uri.getQuery().isEmpty()) {
+            out.append('?').append(uri.getQuery());
+        }
+        return out.toString();
+    }
+
+    private static String displayHost(String url) {
+        if (url == null) return "";
+        String auth = Uri.parse(url).getAuthority();
+        return (auth != null && !auth.isEmpty()) ? auth : url;
+    }
+
+    private static boolean sameUrl(String a, String b) {
+        if (a == null || b == null) return false;
+        String na = a.trim().replaceAll("/+$", "").toLowerCase(Locale.ROOT);
+        String nb = b.trim().replaceAll("/+$", "").toLowerCase(Locale.ROOT);
+        return na.equals(nb);
     }
 
     private void showAddressDialog(String message) {
@@ -345,32 +520,30 @@ public class MainActivity extends Activity {
         final EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        input.setText(currentUrl().replaceFirst("^http://", ""));
+        input.setText(currentUrl());
         input.setSelectAllOnFocus(true);
         handler.removeCallbacks(retry);
 
-        dialog = new AlertDialog.Builder(this)
+        AlertDialog shown = new AlertDialog.Builder(this)
                 .setTitle("Lumbuz sunucu adresi")
                 .setMessage(message)
                 .setView(input)
                 .setPositiveButton("Bağlan", (d, w) -> {
                     String u = normalizeUrl(input.getText().toString());
-                    prefs().edit().putString(KEY_URL, u).apply();
-                    load(u);
+                    useUrl(u);
                 })
-                .setNeutralButton("Otomatik bul", (d, w) -> {
-                    showStatus("LUMBUZ\n\nAğda Lumbuz sunucusu aranıyor…");
-                    dialog = null;
-                    discover(servers -> {
-                        if (servers.size() == 1) {
-                            Toast.makeText(this, "Bulundu: " + servers.get(0)[1], Toast.LENGTH_SHORT).show();
-                        }
-                        pickServer(servers, "Ağda Lumbuz sunucusu bulunamadı. Bilgisayar açık ve aynı ağda mı? Adresi elle de girebilirsiniz.");
-                    });
+                .setNeutralButton("Otomatik bul", (d, w) -> startDiscovery())
+                .setNegativeButton("İptal", (d, w) -> {
+                    if (offline) load(currentUrl());
                 })
-                .setNegativeButton("İptal", (d, w) -> load(currentUrl()))
-                .setOnCancelListener(d -> load(currentUrl()))
+                .setOnCancelListener(d -> {
+                    if (offline) load(currentUrl());
+                })
                 .show();
+        shown.setOnDismissListener(d -> {
+            if (dialog == shown) dialog = null;
+        });
+        dialog = shown;
     }
 
     // ---- Tuşlar ----
@@ -383,12 +556,12 @@ public class MainActivity extends Activity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_MENU:
-                showAddressDialog(ADDRESS_HINT);
+                showServerDialog();
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
                 if (offline) {
-                    showAddressDialog(ADDRESS_HINT);
+                    showServerDialog();
                     return true;
                 }
                 break;
@@ -450,6 +623,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        CookieManager.getInstance().flush();
         web.onPause();
     }
 

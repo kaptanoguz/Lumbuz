@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       server_url:
-        description: "Lumbuz sunucu adresi (örn. http://10.1.5.74:5000)"
+        description: "Lumbuz sunucu adresi (örn. https://lumbuz.stream)"
         required: false
-        default: "http://10.1.5.74:5000"
+        default: "https://lumbuz.stream"
   push:
     paths:
       - "android-tv/**"
@@ -32,7 +32,7 @@ jobs:
       - name: APK derle
         working-directory: android-tv
         env:
-          SERVER_URL: ${{ inputs.server_url || 'http://10.1.5.74:5000' }}
+          SERVER_URL: ${{ inputs.server_url || 'https://lumbuz.stream' }}
         run: gradle assembleDebug -PserverUrl="$SERVER_URL" --no-daemon
 
       - uses: actions/upload-artifact@v4
