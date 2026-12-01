@@ -10,10 +10,10 @@ from collections import defaultdict
 
 from urllib.parse import quote
 
-from flask import Flask, Response, abort, g, jsonify, render_template, request, send_file
+from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file
 
-from . import activity, clipmeta, clips, downloads, iptv, library, livetv, media, metadata, online, state, subsync, subtitles
-from .config import BASE_DIR, ONLINE_EMBED, POSTERS_DIR
+from . import activity, auth, clipmeta, clips, downloads, iptv, library, livetv, media, metadata, online, state, subtitles, tracker, trailers
+from .config import ADMIN_EMAILS, BASE_DIR, CANONICAL_HOST, ONLINE_EMBED, POSTERS_DIR, PUBLIC
 from .db import LOCAL_VIEWER, library_dirs, load_settings, save_settings, session
 from .names import EXTRA_BASE, extra_title, fold, sequel_key
 from .version import get_version
@@ -71,6 +71,28 @@ def viewer():
 
 
 _seen = {}  # viewer -> (time written, ip, user agent): last_seen goes to the database at most once a minute
+
+
+@app.before_request
+def canonical_host():
+    """Send visitors of an old domain name to the site's own address, keeping the path and query."""
+    if not CANONICAL_HOST:
+        return None
+    host = request.host.rsplit(':', 1)[0].strip('[]').lower()
+    if host == CANONICAL_HOST or host == 'localhost' or not any(ch.isalpha() for ch in host.replace('.', '')) \
+            or ':' in host:
+        return None
+    url = 'https://' + CANONICAL_HOST + request.full_path.rstrip('?')
+    return redirect(url, 301 if request.method in ('GET', 'HEAD') else 308)
+
+
+@app.before_request
+def require_password():
+    return auth.check()
+
+
+app.add_url_rule('/login', 'login', auth.login, methods=['GET', 'POST'])
+app.add_url_rule('/logout', 'logout', auth.logout)
 
 
 @app.before_request
@@ -288,7 +310,8 @@ def build_library(lang='tr'):
 def index():
     # The newest of the page's own files, so browsers fetch them again after an update.
     v = max(os.path.getmtime(os.path.join(BASE_DIR, 'static', f)) for f in ('app.js', 'i18n.js', 'app.css'))
-    return render_template('index.html', v=int(v))
+    # Online mode shows the Online catalog inside Movies / Series instead of its own tab.
+    return render_template('index.html', v=int(v), merged=PUBLIC)
 
 
 @app.route('/api/library')
@@ -364,7 +387,48 @@ def api_credits(kind, iid):
         data = {**data, 'tagline': r['tagline_en']}
     if data.get('prov'):
         data = {**data, 'prov': metadata.with_ids(data['prov'])}
+    shelves = metadata.related_shelves(f"{kind}:{iid}", data)
+    if shelves:
+        data = {**data, 'shelves': shelves}
     return jsonify(data)
+
+
+@app.route('/api/person')
+def api_person():
+    pid = request.args.get('id', '').strip()
+    name = request.args.get('name', '').strip()
+    if not pid and not name:
+        abort(400)
+    try:
+        data = metadata.person_details(person_id=pid or None, name=name or None)
+    except Exception:
+        abort(503)
+    if not data:
+        abort(404)
+
+    # Match filmography items against local Lumbuz library
+    with session() as c:
+        movie_map = {str(r['tmdb_id']): r['id'] for r in c.execute("SELECT id, tmdb_id FROM movies WHERE tmdb_id IS NOT NULL AND tmdb_id != ''").fetchall()}
+        series_map = {str(r['tmdb_id']): r['id'] for r in c.execute("SELECT id, tmdb_id FROM series WHERE tmdb_id IS NOT NULL AND tmdb_id != ''").fetchall()}
+
+    def enrich(items):
+        out = []
+        for it in items:
+            tid = str(it.get('tmdb_id') or '')
+            mt = it.get('media_type')
+            local_key = None
+            if mt == 'movie' and tid in movie_map:
+                local_key = f"m:{movie_map[tid]}"
+            elif mt == 'tv' and tid in series_map:
+                local_key = f"s:{series_map[tid]}"
+            out.append({**it, 'local_key': local_key})
+        return out
+
+    return jsonify({
+        **data,
+        'cast': enrich(data.get('cast') or []),
+        'crew': enrich(data.get('crew') or []),
+    })
 
 
 @app.route('/api/platforms')
@@ -629,18 +693,15 @@ def api_media(kind, iid):
 def play(kind, iid):
     path = media_path(kind, iid)
     audio = request.args.get('a', 0, type=int)
-    if request.args.get('mode') != 'stream' and audio == 0 and media.probe(path)['direct']:
+    q = request.args.get('q', 0, type=int)
+    info = media.probe(path)
+    if request.args.get('mode') != 'stream' and audio == 0 and info['direct'] and not media.quality_width(info, q):
         mime = 'video/webm' if path.lower().endswith('.webm') else 'video/mp4'
         return send_file(path, mimetype=mime, conditional=True)
-    return media.stream(path, max(0.0, request.args.get('t', 0, type=float)), audio)
-
-
-@app.route('/api/seek/<kind>/<int:iid>')
-def api_seek(kind, iid):
-    """The time a stream asked to start at `t` really starts at (the keyframe before it), so the player's clock and
-    subtitles line up with the picture."""
-    path = media_path(kind, iid)
-    return jsonify({'start': media.seek_point(path, max(0.0, request.args.get('t', 0, type=float)))})
+    r = media.stream(path, request.args.get('t', 0, type=float), audio, request.args.get('vm') == '1', q)
+    if r is None:
+        return Response('busy', status=503, mimetype='text/plain', headers={'Retry-After': '10'})
+    return r
 
 
 def _download_name(kind, iid, path):
@@ -774,14 +835,53 @@ def _logged(chunks, rid):
         activity.download_end(rid, sent)
 
 
+@app.route('/api/seek/<kind>/<int:iid>')
+def api_seek(kind, iid):
+    path = media_path(kind, iid)
+    t = max(0.0, request.args.get('t', 0, type=float))
+    if t <= 0:
+        return jsonify({'start': 0.0})
+    info = media.probe(path) or {}
+    v = ((info.get('video') or {}).get('codec') or '').lower()
+    q = request.args.get('q', 0, type=int)
+    if v == 'h264' and q == 0:
+        return jsonify({'start': round(_keyframe_before(path, t), 3)})
+    return jsonify({'start': round(t, 3)})
+
+
+def _keyframe_before(path, t):
+    try:
+        out = subprocess.check_output([
+            'ffprobe', '-v', 'error', '-select_streams', 'v:0',
+            '-read_intervals', f'{max(0.0, t - 12.0):.2f}%{t + 0.5:.2f}',
+            '-show_entries', 'packet=pts_time,flags', '-of', 'csv=p=0', path
+        ], text=True, timeout=3.0)
+        keys = [float(ln.split(',')[0]) for ln in out.splitlines() if len(ln.split(',')) >= 2 and 'K' in ln.split(',')[1] and ln.split(',')[0] not in ('', 'N/A')]
+        valid = [k for k in keys if k <= t + 0.05]
+        if valid:
+            return max(valid)
+    except Exception:
+        pass
+    return t
+
+
 @app.route('/api/hls/<kind>/<int:iid>')
 def api_hls(kind, iid):
     path = media_path(kind, iid)
-    t = max(0.0, request.args.get('t', 0, type=float))
-    sid = media.hls_start(path, t, request.args.get('a', 0, type=int), request.args.get('c', '')[:64])
+    req_t = max(0.0, request.args.get('t', 0, type=float))
+    q = request.args.get('q', 0, type=int)
+    sid = media.hls_start(path, req_t, request.args.get('a', 0, type=int),
+                          request.args.get('c', '')[:64], request.args.get('vm') == '1', q)
+    if sid == 'busy':
+        return jsonify({'error': 'busy'}), 503
     if not sid:
         abort(503)
-    return jsonify({'url': f'/hls/{sid}/index.m3u8', 'start': media.seek_point(path, t)})
+    actual_start = req_t
+    if req_t > 0 and q == 0:
+        info = media.probe(path) or {}
+        if ((info.get('video') or {}).get('codec') or '').lower() == 'h264':
+            actual_start = _keyframe_before(path, req_t)
+    return jsonify({'url': f'/hls/{sid}/index.m3u8', 'start': round(actual_start, 3)})
 
 
 @app.route('/api/hls/stop', methods=['POST'])
@@ -867,23 +967,6 @@ def sub_auto(kind, iid):
     return app.response_class(found[0], mimetype='text/vtt')
 
 
-# Lines a subtitle up with the film's sound (see subsync.py). The first subtitle for a video takes about a minute,
-# so this only starts the job; the player asks for the result every few seconds.
-@app.route('/api/subs/align/<kind>/<int:iid>', methods=['POST'])
-def subs_align(kind, iid):
-    path = media_path(kind, iid)
-    text = (request.get_json(force=True, silent=True) or {}).get('text') or ''
-    if len(text) > 2_000_000:
-        abort(413)
-    key, st = subsync.request(path, max(0, request.args.get('a', 0, type=int)), text)
-    return jsonify({'key': key, **st})
-
-
-@app.route('/api/subs/align/status/<key>')
-def subs_align_status(key):
-    return jsonify(subsync.status(key))
-
-
 @app.route('/api/subs/download', methods=['POST'])
 def subs_download():
     fid = (request.get_json(force=True, silent=True) or {}).get('file_id')
@@ -913,6 +996,16 @@ def _online(fn, *args):
 @app.route('/api/online/home')
 def api_online_home():
     return _online(lambda lang: {'rows': online.home(lang), 'embed': ONLINE_EMBED})
+
+
+@app.route('/api/online/kids')
+def api_online_kids():
+    return _online(lambda lang: {'rows': online.kids(lang)})
+
+
+@app.route('/api/online/collections')
+def api_online_collections():
+    return _online(lambda lang: {'items': online.collections(lang)})
 
 
 @app.route('/api/online/search')
@@ -951,6 +1044,83 @@ def api_online_title(kind, tm):
 @app.route('/api/online/season/<int:tm>/<int:n>')
 def api_online_season(tm, n):
     return _online(online.season, tm, n)
+
+
+# ---------------------------------------------------------------- trailers
+
+@app.route('/api/trailer/<src>/<kind>/<int:iid>')
+def api_trailer(src, kind, iid):
+    """src 'local': iid = kütüphane kimliği; src 'tmdb': iid = TMDb kimliği. kind 'm' | 's'."""
+    if kind not in ('m', 's') or src not in ('local', 'tmdb'):
+        abort(404)
+    tm = iid
+    if src == 'local':
+        with session() as c:
+            r = c.execute(f"SELECT tmdb_id FROM {'movies' if kind == 'm' else 'series'} WHERE id = ?", (iid,)).fetchone()
+        tm = r['tmdb_id'] if r else None
+    if not tm:
+        return jsonify({'key': ''})
+    try:
+        v = trailers.find(kind, tm)
+    except metadata.NetworkError:
+        return jsonify({'error': 'network'}), 503
+    return jsonify(v or {'key': ''})
+
+
+# ---------------------------------------------------------------- series follow (season tracking)
+
+def _follow_tmdb():
+    d = request.get_json(force=True, silent=True) or {}
+    tm = d.get('tmdb_id')
+    if not tm and d.get('key', '').startswith('s:'):
+        try:
+            tm = tracker.tmdb_of_local(int(d['key'][2:]))
+        except ValueError:
+            tm = None
+    try:
+        return int(tm), d
+    except (TypeError, ValueError):
+        abort(400)
+
+
+@app.route('/api/follows', methods=['GET', 'POST'])
+def api_follows():
+    admin = is_local_request()
+    if request.method == 'POST':
+        if not admin:
+            abort(403)
+        tm, d = _follow_tmdb()
+        try:
+            tracker.follow(tm, d.get('monitor') or 'new')
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 404
+        except metadata.NetworkError:
+            return jsonify({'error': 'network'}), 503
+        return jsonify({'ok': True})
+    if not admin:
+        return jsonify({'admin': False, 'items': []})
+    tm = None
+    key = request.args.get('key', '')
+    if key.startswith('s:') and key[2:].isdigit():
+        tm = tracker.tmdb_of_local(int(key[2:]))
+    return jsonify({'admin': True, 'items': tracker.listing(), 'running': tracker.running(), 'tm': tm})
+
+
+@app.route('/api/follows/<int:tm>', methods=['DELETE'])
+def api_unfollow(tm):
+    if not is_local_request():
+        abort(403)
+    tracker.unfollow(tm)
+    return jsonify({'ok': True})
+
+
+@app.route('/api/follows/check', methods=['POST'])
+def api_follows_check():
+    if not is_local_request():
+        abort(403)
+    d = request.get_json(force=True, silent=True) or {}
+    tracker.check_async(int(d['tmdb_id']) if d.get('tmdb_id') else None)
+    return jsonify({'ok': True})
 
 
 # ---------------------------------------------------------------- live TV (broadcasters' own free streams)
@@ -1214,20 +1384,22 @@ def lan_ips():
 
 
 def client_ip():
-    """The device's own address, also behind the HTTPS proxy (see activity.client_ip)."""
+    """The device's own address, also behind the HTTPS proxy or the Cloudflare tunnel (see activity.client_ip)."""
     if 'client_ip' not in g:
-        g.client_ip = activity.client_ip(request)
+        g.client_ip = activity.client_ip(request, PUBLIC)
     return g.client_ip
 
 
 def is_local_request():
-    """True only for requests from this computer (app window, 127.0.0.1 or its own LAN address). A device that comes
-    through the HTTPS name (Caddy on this computer) counts by its own address, not as this computer."""
+    """True only for requests from this computer (app window, 127.0.0.1 or its own LAN address). In online mode, true
+    only for an admin: one who signed in with the admin password (LUMBUZ_ADMIN_PASSWORD), or an admin e-mail that
+    Cloudflare Access signed in. A device that comes through a proxy on this computer counts by its own address."""
+    if PUBLIC:
+        if auth.is_admin():
+            return True
+        email = (request.headers.get('Cf-Access-Authenticated-User-Email') or '').strip().lower()
+        return bool(email) and email in ADMIN_EMAILS
     addr = client_ip()
-    if request.headers.get('X-Forwarded-For') and (addr.startswith('127.') or addr == '::1'):
-        # Came through a proxy that hid the device's address (e.g. a TLS pass-through in front of Caddy): it could be
-        # any device, so it is never treated as this computer.
-        return False
     return addr in ('127.0.0.1', '::1') or addr.startswith('127.') or addr in lan_ips()
 
 
@@ -1266,7 +1438,7 @@ def api_settings():
     private = {k: settings.get(k, '') if local else '' for k in ('movie_dir', 'series_dir', 'omdb_api_key')}
     for kind in ('movie', 'series', 'music'):
         private[f'{kind}_dirs'] = library_dirs(settings, kind) if local else []
-    return jsonify({**private, 'local': local, 'stats': stats, 'download_mbps': downloads.limit_mbps(), 'download_per_device': downloads.per_device(), 'version': get_version(), 'urls': [f"http://{ip}:{PORT}" for ip in lan_ips()]})
+    return jsonify({**private, 'local': local, 'stats': stats, 'download_mbps': downloads.limit_mbps(), 'download_per_device': downloads.per_device(), 'version': get_version(), 'urls': [] if PUBLIC else [f"http://{ip}:{PORT}" for ip in lan_ips()]})
 
 
 def _browse_roots():

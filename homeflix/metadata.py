@@ -154,7 +154,7 @@ def search_tmdb(kind, title, year='', original_title=''):
 
 
 def omdb_lookup(title, year='', imdb_id=''):
-    for key in OMDB_KEYS[:2]:
+    for key in OMDB_KEYS:
         params = {'apikey': key}
         if imdb_id:
             params['i'] = imdb_id
@@ -208,7 +208,12 @@ def enrich_movie(row):
         if not tmdb_id:
             fields = {}
             if not row['rating'] or not poster_file(row['poster']):
-                o = omdb_lookup(row['title'], row['year'])
+                queries = ([row['original_title']] if row['original_title'] else []) + search_candidates(row['title'])
+                o = None
+                for q in dict.fromkeys(queries):
+                    o = omdb_lookup(q, row['year'])
+                    if o:
+                        break
                 if o:
                     if not row['rating'] and o.get('imdbRating') not in (None, 'N/A'):
                         fields['rating'] = o['imdbRating']
@@ -576,25 +581,29 @@ def platforms():
 def _parse_credits(kind, d):
     if kind == 'movie':
         crew = (d.get('credits') or {}).get('crew') or []
-        cast = [{'n': p.get('name') or '', 'c': p.get('character') or '', 'p': p.get('profile_path') or ''}
+        cast = [{'id': p.get('id'), 'n': p.get('name') or '', 'c': p.get('character') or '', 'p': p.get('profile_path') or ''}
                 for p in ((d.get('credits') or {}).get('cast') or [])[:15]]
         directors = [p['name'] for p in crew if p.get('job') == 'Director']
         writers = [p['name'] for p in crew if p.get('department') == 'Writing']
         date = d.get('release_date') or ''
     else:
-        cast = [{'n': p.get('name') or '', 'c': next((r['character'] for r in p.get('roles') or [] if r.get('character')), ''),
+        cast = [{'id': p.get('id'), 'n': p.get('name') or '', 'c': next((r['character'] for r in p.get('roles') or [] if r.get('character')), ''),
                  'p': p.get('profile_path') or ''}
                 for p in ((d.get('aggregate_credits') or {}).get('cast') or [])[:15]]
         directors = [p['name'] for p in d.get('created_by') or [] if p.get('name')]
         writers = []
         date = d.get('first_air_date') or ''
-    recs = [r['id'] for r in ((d.get('recommendations') or {}).get('results') or []) + ((d.get('similar') or {}).get('results') or [])
-            if r.get('id')]
+    rec_direct = [r['id'] for r in ((d.get('recommendations') or {}).get('results') or []) if r.get('id')]
+    rec_sim = [r['id'] for r in ((d.get('similar') or {}).get('results') or []) if r.get('id')]
+    recs = list(dict.fromkeys(rec_direct + rec_sim))[:40]
+    kw_obj = d.get('keywords') or {}
+    kw_list = kw_obj.get('keywords') or kw_obj.get('results') or []
+    keywords = [k['name'] for k in kw_list if k.get('name')][:15]
     return {'cast': cast, 'directors': list(dict.fromkeys(directors))[:3], 'writers': list(dict.fromkeys(writers))[:3],
             'prov': providers(d), 'pv': PROV_VERSION,
             'tagline': d.get('tagline') or '', 'date': date,
             'countries': [c['iso_3166_1'] for c in d.get('production_countries') or [] if c.get('iso_3166_1')][:3],
-            'rec': list(dict.fromkeys(recs))[:40]}
+            'rec': recs, 'rec_direct': rec_direct[:25], 'rec_sim': rec_sim[:25], 'kw': keywords}
 
 
 def credits(kind, tmdb_id):
@@ -617,7 +626,7 @@ def credits(kind, tmdb_id):
 
 def fetch_credits(kind, tmdb_id, quick=False):
     credits_part = 'credits' if kind == 'movie' else 'aggregate_credits'
-    d = tmdb(f"/{kind}/{tmdb_id}", quick=quick, append_to_response=f"{credits_part},recommendations,similar,watch/providers")
+    d = tmdb(f"/{kind}/{tmdb_id}", quick=quick, append_to_response=f"{credits_part},recommendations,similar,keywords,watch/providers")
     data = _parse_credits(kind, d) if d else {}
     with session() as c:
         c.execute("INSERT OR REPLACE INTO credits (kind, tmdb_id, data, fetched_at) VALUES (?, ?, ?, ?)",
@@ -732,3 +741,203 @@ def fetch_season(series_id, tmdb_id, season, ids=None, lang='tr'):
 def start():
     threading.Thread(target=enricher_loop, daemon=True, name="enricher").start()
     threading.Thread(target=credits_loop, daemon=True, name="credits").start()
+
+
+_person_cache = {}
+_PERSON_CACHE_TTL = 86400
+
+def person_details(person_id=None, name=None):
+    """Fetch person biography, metadata, and combined filmography from TMDb (with in-memory TTL cache)."""
+    pid = int(person_id) if person_id and str(person_id).isdigit() else None
+    name = (name or "").strip()
+    if not pid and not name:
+        return None
+
+    cache_key = f"id:{pid}" if pid else f"name:{name.lower()}"
+    now = time.time()
+    hit = _person_cache.get(cache_key)
+    if hit and now - hit[0] < _PERSON_CACHE_TTL:
+        return hit[1]
+
+    if not pid:
+        res = tmdb("/search/person", quick=True, query=name, language="tr-TR")
+        results = (res or {}).get("results") or []
+        if not results:
+            return None
+        pid = results[0].get("id")
+        if not pid:
+            return None
+
+    # Check cache again by resolved pid
+    pid_key = f"id:{pid}"
+    hit = _person_cache.get(pid_key)
+    if hit and now - hit[0] < _PERSON_CACHE_TTL:
+        _person_cache[cache_key] = hit
+        return hit[1]
+
+    d = tmdb(f"/person/{pid}", quick=True, append_to_response="combined_credits", language="tr-TR")
+    if not d or not d.get("id"):
+        return None
+
+    bio = (d.get("biography") or "").strip()
+    if not bio:
+        d_en = tmdb(f"/person/{pid}", quick=True, language="en-US")
+        if d_en:
+            bio = (d_en.get("biography") or "").strip()
+
+    credits_data = d.get("combined_credits") or {}
+    seen_cast = set()
+    cast_list = []
+    for item in credits_data.get("cast") or []:
+        mt = item.get("media_type")
+        if mt not in ("movie", "tv"):
+            continue
+        tid = item.get("id")
+        if not tid or (mt, tid) in seen_cast:
+            continue
+        seen_cast.add((mt, tid))
+        title = item.get("title") or item.get("name") or item.get("original_title") or item.get("original_name") or ""
+        if not title:
+            continue
+        date = item.get("release_date") or item.get("first_air_date") or ""
+        cast_list.append({
+            "tmdb_id": tid,
+            "media_type": mt,
+            "title": title,
+            "year": date[:4] if len(date) >= 4 else "",
+            "date": date,
+            "poster_path": item.get("poster_path") or "",
+            "vote_average": round(float(item.get("vote_average") or 0), 1),
+            "popularity": float(item.get("popularity") or 0),
+            "role": item.get("character") or "",
+            "dept": "cast",
+        })
+
+    seen_crew = set()
+    crew_list = []
+    for item in credits_data.get("crew") or []:
+        mt = item.get("media_type")
+        if mt not in ("movie", "tv"):
+            continue
+        job = item.get("job") or ""
+        dept = item.get("department") or ""
+        if job not in ("Director", "Creator", "Executive Producer", "Writer", "Screenplay", "Story") and dept != "Directing":
+            continue
+        tid = item.get("id")
+        if not tid or (mt, tid, job) in seen_crew:
+            continue
+        seen_crew.add((mt, tid, job))
+        title = item.get("title") or item.get("name") or item.get("original_title") or item.get("original_name") or ""
+        if not title:
+            continue
+        date = item.get("release_date") or item.get("first_air_date") or ""
+        crew_list.append({
+            "tmdb_id": tid,
+            "media_type": mt,
+            "title": title,
+            "year": date[:4] if len(date) >= 4 else "",
+            "date": date,
+            "poster_path": item.get("poster_path") or "",
+            "vote_average": round(float(item.get("vote_average") or 0), 1),
+            "popularity": float(item.get("popularity") or 0),
+            "role": job,
+            "dept": "crew",
+        })
+
+    cast_list.sort(key=lambda x: (x["year"] or "0000", x["popularity"]), reverse=True)
+    crew_list.sort(key=lambda x: (x["year"] or "0000", x["popularity"]), reverse=True)
+
+    out = {
+        "id": d.get("id"),
+        "name": d.get("name") or name,
+        "biography": bio,
+        "birthday": d.get("birthday") or "",
+        "deathday": d.get("deathday") or "",
+        "place_of_birth": d.get("place_of_birth") or "",
+        "known_for_department": d.get("known_for_department") or "",
+        "profile_path": d.get("profile_path") or "",
+        "cast": cast_list[:80],
+        "crew": crew_list[:60],
+    }
+    _person_cache[pid_key] = (now, out)
+    _person_cache[cache_key] = (now, out)
+    return out
+
+
+_credits_idx = {"at": 0, "directors": {}, "actors": {}, "keywords": {}}
+_CREDITS_IDX_TTL = 600
+
+def _get_credits_index():
+    now = time.time()
+    if now - _credits_idx["at"] < _CREDITS_IDX_TTL and (_credits_idx["directors"] or _credits_idx["actors"]):
+        return _credits_idx
+    dirs = {}
+    acts = {}
+    kws = {}
+    with session() as c:
+        m_map = {str(r["tmdb_id"]): f"m:{r['id']}" for r in c.execute("SELECT id, tmdb_id FROM movies WHERE tmdb_id IS NOT NULL AND tmdb_id != ''").fetchall()}
+        s_map = {str(r["tmdb_id"]): f"s:{r['id']}" for r in c.execute("SELECT id, tmdb_id FROM series WHERE tmdb_id IS NOT NULL AND tmdb_id != ''").fetchall()}
+        rows = c.execute("SELECT kind, tmdb_id, data FROM credits").fetchall()
+    for r in rows:
+        k = r["kind"]
+        tid = str(r["tmdb_id"])
+        local_key = m_map.get(tid) if k == "movie" else s_map.get(tid)
+        if not local_key:
+            continue
+        try:
+            d = json.loads(r["data"] or "{}")
+        except Exception:
+            continue
+        for dn in (d.get("directors") or []):
+            dn_l = dn.strip().lower()
+            if dn_l:
+                dirs.setdefault(dn_l, []).append(local_key)
+        for p in (d.get("cast") or [])[:6]:
+            an = (p.get("n") or "").strip().lower()
+            if an:
+                acts.setdefault(an, []).append(local_key)
+        for kw in (d.get("kw") or []):
+            kw_l = kw.strip().lower()
+            if kw_l:
+                kws.setdefault(kw_l, []).append(local_key)
+    _credits_idx.update(at=now, directors=dirs, actors=acts, keywords=kws)
+    return _credits_idx
+
+def related_shelves(local_key, data):
+    """Return HolyArrs-inspired related shelves (same director, lead actor, shared keywords) from local archive."""
+    if not data:
+        return {}
+    idx = _get_credits_index()
+    out = {}
+
+    # 1. More from director / creator
+    for dn in (data.get("directors") or []):
+        keys = [k for k in dict.fromkeys(idx["directors"].get(dn.strip().lower(), [])) if k != local_key]
+        if keys:
+            out["director"] = {"name": dn, "keys": keys[:12]}
+            break
+
+    # 2. More from lead actor (pick from top 3 billed who has the most other titles in archive)
+    best_actor = None
+    best_keys = []
+    for p in (data.get("cast") or [])[:3]:
+        an = (p.get("n") or "").strip()
+        if not an:
+            continue
+        keys = [k for k in dict.fromkeys(idx["actors"].get(an.lower(), [])) if k != local_key]
+        if len(keys) > len(best_keys):
+            best_actor = an
+            best_keys = keys
+    if best_actor and len(best_keys) >= 2:
+        out["actor"] = {"name": best_actor, "keys": best_keys[:12]}
+
+    # 3. Shared keyword matches (for scoring boost on frontend)
+    kw_counts = {}
+    for kw in (data.get("kw") or []):
+        for k in idx["keywords"].get(kw.strip().lower(), []):
+            if k != local_key:
+                kw_counts[k] = kw_counts.get(k, 0) + 1
+    if kw_counts:
+        out["kw_matches"] = dict(sorted(kw_counts.items(), key=lambda x: -x[1])[:30])
+
+    return out

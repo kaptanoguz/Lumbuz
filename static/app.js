@@ -6,6 +6,8 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
 const icon = (id, cls = '') => `<svg class="icon ${cls}"><use href="#i-${id}"/></svg>`;
+// Online site: no Online tab; its catalog shows under the library on the Movies and Series pages.
+const MERGED = document.body.dataset.merged === '1';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fold = s => String(s || '').replace(/ı/g, 'i').replace(/İ/g, 'i').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const collator = new Intl.Collator('tr', { sensitivity: 'base', numeric: true });
@@ -13,11 +15,13 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
+// Online mode with a site password: an expired login sends the page back to the password screen.
+const needLogin = r => { if (r.status === 401 && r.headers.get('content-type')?.includes('json')) location.href = '/login'; };
 const api = {
-  async get(u) { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); },
+  async get(u) { const r = await fetch(u); if (!r.ok) { needLogin(r); throw new Error(r.status); } return r.json(); },
   async post(u, body) {
     const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-    if (!r.ok) throw new Error(r.status);
+    if (!r.ok) { needLogin(r); throw new Error(r.status); }
     return r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
   },
 };
@@ -146,7 +150,7 @@ function posterCard(it, { caption = false, current = false } = {}) {
   const prog = it.kind === 'm' ? movieProgress(it) : null;
   const pct = prog && !prog[2] && prog[1] ? clamp(prog[0] / prog[1] * 100, 2, 100) : 0;
   const sub = [it.y, it.kind === 's' ? T('{n} sezon', { n: it.seasons }) : it.kind === 'os' ? T('Dizi') : fmtRuntime(it.rt)].filter(Boolean).join(' · ');
-  const flag = it.online ? (localOf(it) ? `<span class="flag own">${T('KÜTÜPHANEDE')}</span>` : '') : isNew(it) && !caption ? `<span class="flag new">${T('YENİ')}</span>` : '';
+  const flag = it.online ? (localOf(it) ? `<span class="flag own">${T('KÜTÜPHANEDE')}</span>` : MERGED ? `<span class="flag ol" title="Online">${icon('online')}</span>` : '') : isNew(it) && !caption ? `<span class="flag new">${T('YENİ')}</span>` : '';
   return `<div class="card${current ? ' current' : ''}" tabindex="0" role="button" data-open="${it.key}" aria-label="${esc(it.t)}">
     <div class="art">${artHTML(it)}
       ${flag}
@@ -326,7 +330,9 @@ function renderBrowse(kind) {
       <div class="chips"><button class="chip${st.genre ? '' : ' on'}" data-genre="">${T('Tümü')}</button>${genres.map(g => `<button class="chip${st.genre === g ? ' on' : ''}" data-genre="${esc(g)}">${esc(tx(g))}</button>`).join('')}</div>
       <label class="select"><span class="sr">${T('Sırala')}</span><select id="sort">${SORTS.map(([v, l]) => `<option value="${v}"${st.sort === v ? ' selected' : ''}>${T(l)}</option>`).join('')}</select></label>
     </div>
-    <div class="grid" id="grid">${items.map(it => posterCard(it, { caption: true })).join('') || emptyState('Bu türde içerik yok', 'Başka bir tür seçmeyi deneyin.')}</div>`;
+    <div class="grid" id="grid">${items.map(it => posterCard(it, { caption: true })).join('') || (MERGED ? '' : emptyState('Bu türde içerik yok', 'Başka bir tür seçmeyi deneyin.'))}</div>
+    ${MERGED ? '<div class="online-browse" id="online-browse"></div>' : ''}`;
+  if (MERGED) onlineBrowse(kind);
   $('.chips').onclick = e => {
     const c = e.target.closest('[data-genre]');
     if (!c) return;
@@ -346,7 +352,9 @@ function renderCollections() {
   const cols = [...S.cols].sort((a, b) => collator.compare(a.name, b.name));
   $('#view').innerHTML = `
     <div class="page-head"><h1>${T('Koleksiyonlar')}</h1><span class="count">${T('{n} seri', { n: cols.length })} · ${T('{n} film', { n: cols.reduce((n, c) => n + c.titles.length, 0) })}</span></div>
-    <div class="grid cols" style="padding-top:20px">${cols.map(collectionCard).join('') || emptyState('Henüz koleksiyon yok', 'Film bilgileri tamamlandıkça devam filmleri burada gruplanacak.')}</div>`;
+    <div class="grid cols" style="padding-top:20px">${cols.map(collectionCard).join('') || (MERGED ? '' : emptyState('Henüz koleksiyon yok', 'Film bilgileri tamamlandıkça devam filmleri burada gruplanacak.'))}</div>
+    ${MERGED ? '<div class="online-browse" id="online-cols"></div>' : ''}`;
+  if (MERGED) onlineCollections();
 }
 
 /* ---------------------------------------------------------------- kids zone */
@@ -361,7 +369,7 @@ function renderKids() {
   const sky = KIDS_EMOJI.map((e, i) => `<span style="left:${(i * 7.3 + 3) % 96}%;top:${(i * 37 + 11) % 88}%;--d:${5 + i % 4}s;--w:${i * .4}s">${e}</span>`).join('');
   const title = [...'Kids Zone'].map((ch, i) => ch === ' ' ? '<i class="sp"></i>' : `<span style="--i:${i}">${ch}</span>`).join('');
   let html = `<div class="kids"><div class="kids-sky" aria-hidden="true">${sky}</div>
-    <header class="kids-hero">${kidsScene()}
+    <header class="kids-hero">
       <h1 class="kids-title" aria-label="Kids Zone">${title}</h1>
       <p>${T('Çizgi filmler, animasyonlar ve aile filmleri burada! {n} macera seni bekliyor.', { n: movies.length + series.length })}</p>
       ${movies.length ? `<button class="kids-surprise" data-action="kids-surprise">${T('🎲 Sürpriz Film!')}</button>` : ''}
@@ -375,51 +383,22 @@ function renderKids() {
   html += row('👨‍👩‍👧 Aile Filmleri', shuffle(live.filter(t => genresOf(t).includes('Aile')), daySeed + 1));
   html += row('😂 Komediler', shuffle(live.filter(t => genresOf(t).includes('Komedi')), daySeed + 2));
   html += row('🆕 Yeni Gelenler', [...movies].sort((a, b) => b.add - a.add).slice(0, 20));
-  if (!movies.length && !series.length) html += emptyState('Henüz çocuk filmi yok', 'Animasyon ve aile filmleri eklendikçe burada görünecek.');
+  if (MERGED) html += '<div id="online-kids"></div>';
+  else if (!movies.length && !series.length) html += emptyState('Henüz çocuk filmi yok', 'Animasyon ve aile filmleri eklendikçe burada görünecek.');
   $('#view').innerHTML = html + '</div></div>';
   wireRails($('#view'));
+  if (MERGED) onlineKids();
 }
 
-// Sunset sky behind the Kids Zone title: rainbow, twinkling stars, drifting clouds, a hot-air balloon and hills with a castle.
-// Static SVG plus a few transform/opacity animations, so it stays light on TV browsers.
-function kidsScene() {
-  const cloud = '<svg viewBox="0 0 200 100"><circle cx="58" cy="62" r="30"/><circle cx="98" cy="44" r="38"/><circle cx="142" cy="60" r="30"/><rect x="28" y="58" width="146" height="34" rx="17"/></svg>';
-  const clouds = [[12, 150, 1, 70, 0], [38, 90, .55, 95, -40], [24, 230, .8, 80, -22], [8, 300, .45, 110, -70]]
-    .map(([top, w, o, d, w0]) => `<i class="kids-cloud" style="top:${top}%;width:${w}px;opacity:${o};--d:${d}s;--w:${w0}s">${cloud}</i>`).join('');
-  const stars = Array.from({ length: 16 }, (_, i) =>
-    `<i class="kids-star" style="left:${(i * 23.7 + 5) % 97}%;top:${(i * 13.3 + 4) % 44}%;--d:${2 + i % 3}s;--w:${(i * .37) % 3}s;font-size:${8 + i % 4 * 4}px">✦</i>`).join('');
-  const rainbow = ['#ff5fa2', '#ffb627', '#ffe066', '#3ddc97', '#4cc9f0', '#9b5de5']
-    .map((c, i) => `<circle cx="300" cy="300" r="${270 - i * 20}" stroke="${c}"/>`).join('');
-  const flowers = Array.from({ length: 22 }, (_, i) =>
-    `<circle cx="${(i * 67 + 20) % 1440}" cy="${516 + (i * 29) % 40}" r="${3 + i % 3}" fill="${['#ff5fa2', '#ffb627', '#3ddc97', '#4cc9f0', '#fff'][i % 5]}"/>`).join('');
-  const trees = [[120, 470, 22], [162, 476, 16], [520, 488, 18], [1180, 470, 24], [1226, 478, 17], [1330, 466, 20]]
-    .map(([x, y, w]) => `<rect x="${x - 3}" y="${y - 4}" width="6" height="18" fill="#2a1a5e"/><path d="M${x} ${y - w * 2.6}L${x + w * .75} ${y - w * 1.1}H${x - w * .75}ZM${x} ${y - w * 1.9}L${x + w} ${y}H${x - w}Z" fill="#1f8a78"/><path d="M${x} ${y - w * 2.6}L${x - w * .75} ${y - w * 1.1}H${x}ZM${x} ${y - w * 1.9}L${x - w} ${y}H${x}Z" fill="#3ddc97" opacity=".35"/>`).join('');
-  return `<div class="kids-scene" aria-hidden="true">
-    <div class="kids-stars">${stars}<i class="kids-shoot"></i></div>
-    <svg class="kids-rainbow" viewBox="0 0 600 300" fill="none" stroke-width="16" stroke-linecap="round">${rainbow}</svg>
-    ${clouds}
-    <svg class="kids-balloon" viewBox="0 0 100 150">
-      <defs><clipPath id="kb-clip"><path d="M50 2C78 2 98 24 98 52 98 80 70 96 60 112H40C30 96 2 80 2 52 2 24 22 2 50 2Z"/></clipPath></defs>
-      <g clip-path="url(#kb-clip)"><rect width="100" height="120" fill="#ff5fa2"/><rect x="17" width="16" height="120" fill="#ffb627"/>
-        <rect x="42" width="16" height="120" fill="#4cc9f0"/><rect x="67" width="16" height="120" fill="#3ddc97"/>
-        <ellipse cx="34" cy="34" rx="14" ry="22" fill="#fff" opacity=".25"/></g>
-      <path d="M40 112l4 18M60 112l-4 18" stroke="#3b2a1a" stroke-width="2"/><rect x="40" y="128" width="20" height="16" rx="3" fill="#a8642a"/><rect x="40" y="128" width="20" height="4" fill="#7a4518"/>
-    </svg>
-    <svg class="kids-hills" viewBox="0 220 1440 340" preserveAspectRatio="xMidYMax slice">
-      <defs><radialGradient id="kh-sun"><stop offset="0" stop-color="#fff3b0"/><stop offset=".55" stop-color="#ffc94d"/><stop offset="1" stop-color="#ff8a5c"/></radialGradient>
-        <radialGradient id="kh-glow"><stop offset="0" stop-color="#ffb36b" stop-opacity=".55"/><stop offset="1" stop-color="#ffb36b" stop-opacity="0"/></radialGradient></defs>
-      <circle cx="1010" cy="430" r="230" fill="url(#kh-glow)"/><circle cx="1010" cy="430" r="78" fill="url(#kh-sun)"/>
-      <path d="M0 430C160 380 300 360 460 392S760 440 900 404 1220 352 1440 396V560H0Z" fill="#7a3a9e"/>
-      <g fill="#5a2a86"><rect x="300" y="318" width="80" height="70"/><rect x="290" y="300" width="22" height="88"/><rect x="368" y="300" width="22" height="88"/>
-        <rect x="326" y="282" width="28" height="60"/><path d="M286 300l15-26 15 26zM364 300l15-26 15 26zM322 282l18-34 18 34z"/></g>
-      <g fill="#ffd166" opacity=".85"><rect x="336" y="300" width="8" height="12" rx="4"/><rect x="297" y="322" width="7" height="10" rx="3.5"/><rect x="375" y="322" width="7" height="10" rx="3.5"/></g>
-      <path d="M340 248v-22l16 6-16 6" fill="#ff5fa2" stroke="#5a2a86" stroke-width="2"/>
-      <path d="M0 470C200 420 380 430 560 462S900 480 1080 446 1320 420 1440 440V560H0Z" fill="#3c2588"/>
-      ${trees}
-      <path d="M0 512C240 478 480 492 720 514S1200 524 1440 494V560H0Z" fill="#171450"/>
-      ${flowers}
-    </svg>
-  </div>`;
+// Online site: kids' films and series from the Online catalog under the library's own.
+async function onlineKids() {
+  if (!OL.kids) {
+    try { OL.kids = (await api.get('/api/online/kids')).rows; } catch { return; }
+  }
+  const box = $('#online-kids');
+  if (!box || S.view !== 'kids') return;
+  box.innerHTML = OL.kids.map(r => row(r.title, r.items.map(onlineItem).filter(it => !localOf(it)))).join('');
+  wireRails(box);
 }
 
 function kidsSurprise() {
@@ -449,6 +428,7 @@ function renderList() {
 function route() {
   const [view, arg] = (location.hash.slice(1) || 'home').split('/');
   S.view = ['home', 'movies', 'series', 'collections', 'kids', 'list', 'online', 'live', 'clips'].includes(view) ? view : 'home';
+  if (MERGED && S.view === 'online') S.view = 'movies';
   if ((S.view === 'movies' || S.view === 'series')) S.browse[S.view].genre = arg ? decodeURIComponent(arg) : '';
   if (S.view === 'clips') CL.artist = arg ? decodeURIComponent(arg) : '';
   $$('[data-tab]').forEach(t => t.classList.toggle('active', t.dataset.tab === S.view));
@@ -482,7 +462,9 @@ function pushOverlay(name, onClose) {
 function back() { if (stack.length) history.back(); }
 // One popstate can go back several steps (closeDetail): close every overlay above the page we landed on.
 window.addEventListener('popstate', e => {
-  const keep = Math.min(stack.length - 1, Math.max(0, (e.state && e.state.ov) || 0));
+  // With nothing open (Back on the page itself, or the overlays were already closed by a hash change) there is
+  // nothing to close: keep must not go below 0.
+  const keep = Math.max(0, Math.min(stack.length - 1, (e.state && e.state.ov) || 0));
   while (stack.length > keep) { const top = stack.pop(); top.onClose(); }
   if (!stack.length) document.body.classList.remove('locked');
 });
@@ -504,12 +486,13 @@ async function openDetail(key, { back: restoring = false } = {}) {
   if (!restoring) detailStep(key);
   if (key.startsWith('p:')) return openPlatform(key.slice(2));
   if (/^o[ms]:\d+$/.test(key)) return openOnlineDetail(key);
-  const it = S.byKey.get(key) || (key.startsWith('m:') ? S.movieToTitle.get(+key.slice(2)) : null);
+  const it = S.byKey.get(key) || OL.cols.get(key) || (key.startsWith('m:') ? S.movieToTitle.get(+key.slice(2)) : null);
   if (!it) return;
   openSheet();
   detailKey = it.key;
   $('#detail-scroll').scrollTop = 0;
   if (it.kind === 'c') return renderCollectionDetail(it);
+  if (it.kind === 'oc') return renderOnlineCollectionDetail(it);
   renderDetail(it);
   if (it.kind === 's') loadEpisodes(it);
 }
@@ -726,6 +709,106 @@ async function startDownload(ref) {
   toast(`${icon('download')} ${T('İndirme başladı. Ağı yormamak için hız sınırlıdır, bu biraz sürebilir.')}`, 4000);
 }
 
+/* ---------------------------------------------------------------- trailers + series follow */
+function trailerButton(ref) {
+  return `<button class="btn btn-ghost" data-trailer="${ref}">${icon('film')}${T('Fragman')}</button>`;
+}
+
+async function openTrailer(ref, btn) {
+  const [src, kind, id] = ref.split(':');
+  const old = btn.innerHTML;
+  btn.disabled = true;
+  try {
+    const v = await api.get(`/api/trailer/${src}/${kind}/${id}`);
+    if (!v.key) return toast(T('Bu içerik için fragman bulunamadı.'));
+    let m = $('#trailer-modal');
+    if (!m) {
+      m = document.createElement('div');
+      m.id = 'trailer-modal';
+      m.className = 'trailer-modal';
+      m.innerHTML = `<div class="trailer-box"><button class="close" data-trailer-close aria-label="${T('Kapat')}">${icon('x')}</button><iframe allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
+      document.body.appendChild(m);
+    }
+    m.querySelector('iframe').src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.key)}?autoplay=1&rel=0&playsinline=1`;
+    m.classList.add('open');
+  } catch { toast(T('Fragman yüklenemedi.')); }
+  finally { btn.disabled = false; btn.innerHTML = old; }
+}
+
+function closeTrailer() {
+  const m = $('#trailer-modal');
+  if (!m) return false;
+  const was = m.classList.contains('open');
+  m.classList.remove('open');
+  m.querySelector('iframe').src = 'about:blank';
+  return was;
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#trailer-modal.open')) { closeTrailer(); e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+
+function fmtNextAir(v) {
+  if (!v) return '';
+  const [d, ep] = v.split('|');
+  const dt = new Date(d + 'T12:00:00');
+  return `${ep} · ${dt.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long' })}`;
+}
+
+// Series follow (admin only): the server looks for newly aired episodes and sends them to Compass to download.
+async function fillFollow({ key, tm }) {
+  const slot = $('#follow-slot');
+  if (!slot) return;
+  const dk = detailKey;
+  let d;
+  try { d = await api.get('/api/follows' + (key ? `?key=${encodeURIComponent(key)}` : '')); } catch { return; }
+  if (!d.admin || detailKey !== dk || !$('#follow-slot')) return;
+  const id = +(tm || d.tm || 0);
+  if (!id) return;
+  const f = d.items.find(x => x.tmdb_id === id);
+  const slot2 = $('#follow-slot');
+  slot2.outerHTML = `<button class="round-btn${f ? ' on' : ''}" id="follow-btn" data-follow="${id}" data-fkey="${key}" title="${T(f ? 'Takibi bırak' : 'Yeni bölümleri takip et')}" aria-label="${T('Takip')}">${icon(f ? 'check' : 'bell')}</button>`;
+  paintFollowNote(f);
+}
+
+function paintFollowNote(f) {
+  $('#follow-note')?.remove();
+  if (!f) return;
+  const next = fmtNextAir(f.next_air);
+  const html = `<div class="follow-note" id="follow-note">${icon('bell')}<span><b>${T('Takipte')}</b>${f.status ? ' · ' + esc(f.status) : ''}${next ? ' · ' + T('Sıradaki') + ': ' + esc(next) : ''}</span>
+    <button class="link" data-follow-check="${f.tmdb_id}">${T('Şimdi tara')}</button></div>`;
+  $('.d-head .actions')?.insertAdjacentHTML('afterend', html);
+}
+
+async function toggleFollow(btn) {
+  const id = +btn.dataset.follow, on = !btn.classList.contains('on');
+  btn.disabled = true;
+  try {
+    if (on) await api.post('/api/follows', { tmdb_id: id, monitor: 'new' });
+    else await fetch(`/api/follows/${id}`, { method: 'DELETE' });
+    btn.classList.toggle('on', on);
+    btn.innerHTML = icon(on ? 'check' : 'bell');
+    btn.title = T(on ? 'Takibi bırak' : 'Yeni bölümleri takip et');
+    toast(on ? `${icon('bell')} ${T('Dizi takibe alındı: yeni bölümler çıkınca otomatik indirilecek.')}` : T('Dizi takipten çıkarıldı.'), 3600);
+    if (on) { setTimeout(() => refreshFollowNote(id), 6000); paintFollowNote({ tmdb_id: id, status: T('Taranıyor…'), next_air: '' }); }
+    else paintFollowNote(null);
+  } catch { toast(T('Takip değiştirilemedi.')); }
+  btn.disabled = false;
+}
+
+async function refreshFollowNote(id) {
+  try {
+    const d = await api.get('/api/follows');
+    const f = d.items.find(x => x.tmdb_id === id);
+    if (f && $('#follow-btn')?.dataset.follow == id) { paintFollowNote(f); if (d.running) setTimeout(() => refreshFollowNote(id), 8000); }
+  } catch {}
+}
+
+async function followCheck(btn) {
+  const id = +btn.dataset.followCheck;
+  btn.disabled = true;
+  try { await api.post('/api/follows/check', { tmdb_id: id }); toast(T('Tarama başladı.')); setTimeout(() => refreshFollowNote(id), 8000); }
+  catch { toast(T('Tarama başlatılamadı.')); }
+  btn.disabled = false;
+}
+
 function listButton(it) {
   const on = inList(it);
   return `<button class="round-btn${on ? ' on' : ''}" data-list="${it.key}" title="${T(on ? 'Listemden çıkar' : 'Listeme ekle')}" aria-label="${T('Listem')}">${icon(on ? 'check' : 'plus')}</button>`;
@@ -744,9 +827,9 @@ function renderDetail(it) {
   } else {
     actions = `<button class="btn btn-play" id="series-play" data-play="">${icon('play', 'fill')}${T('Oynat')}</button>${listButton(it)}`;
   }
-  const similar = [...S.titles, ...S.series].filter(x => x !== it && !(col && x.c === it.c))
-    .map(x => ({ x, s: genresOf(x).filter(g => genresOf(it).includes(g)).length + (parseFloat(x.r) || 0) / 20 }))
-    .filter(o => o.s >= 1).sort((a, b) => b.s - a.s).slice(0, 12).map(o => o.x);
+  actions += trailerButton(`local:${it.kind}:${it.id}`);
+  if (it.kind === 's') actions += '<span id="follow-slot"></span>';
+  const similar = similarTitles(it, {}, 12, col);
   const facts = [];
   if (it.ot && fold(it.ot) !== fold(it.t)) facts.push(`<div>${T('Orijinal ad')}: <b>${esc(it.ot)}</b></div>`);
   if (genresOf(it).length) facts.push(`<div>${T('Türler')}: <b>${esc(genresOf(it).map(tx).join(', '))}</b></div>`);
@@ -763,9 +846,11 @@ function renderDetail(it) {
       ${col ? `<div class="section"><div class="section-head"><h3>${esc(col.name)}</h3><a class="more" style="opacity:1;transform:none;color:var(--muted);font-weight:600;font-size:14px;cursor:pointer" data-open="${col.key}">${T('Koleksiyonu aç')}</a></div>
         <div class="grid">${col.titles.map(t => posterCard(t, { caption: true, current: t === it })).join('')}</div></div>` : ''}
       ${versions}
-      ${similar.length ? `<div class="section"><div class="section-head"><h3>${T('Benzer İçerikler')}</h3></div><div class="grid">${similar.map(x => posterCard(x, { caption: true })).join('')}</div></div>` : ''}
+      <div id="detail-credits"></div>
+      <div id="detail-similar">${similar.length ? `<div class="section"><div class="section-head"><h3>${T(it.kind === 's' ? 'Benzer Diziler' : 'Benzer Filmler')}</h3></div><div class="grid">${similar.map(x => posterCard(x, { caption: true })).join('')}</div></div>` : ''}</div>
     </div>`;
-  loadCredits(it).then(cr => fillProviders(cr.prov, it.key));
+  loadCredits(it).then(cr => { fillProviders(cr.prov, it.key); fillDetailCredits(cr, it.key, it.kind); fillDetailSimilar(it, cr, col); });
+  if (it.kind === 's') fillFollow({ key: it.key, tm: '' });
 }
 
 function renderCollectionDetail(c) {
@@ -1011,7 +1096,6 @@ const ST_PANELS = {
     ${stSwitch('data-st="sub-box"', boxed, T('Arka plan'), T('Yazının arkasını koyulaştırır, açık sahnelerde okumayı kolaylaştırır.'), 'cc')}
     ${stGroup(T('Seçim'))}
     ${stSwitch('data-st="sub-auto"', auto, T('Türkçe altyazıyı kendiliğinden aç'), T('Video Türkçe konuşmuyorsa önce dosyadaki, yoksa internetteki Türkçe altyazı açılır.'), 'globe')}
-    ${stSwitch('data-st="sub-align"', store.get('subAlign', true), T('Altyazıyı sese göre hizala'), T('İnternetten gelen ya da yüklenen altyazı filmin sesiyle karşılaştırılır ve kayıksa kendiliğinden düzeltilir.'), 'cc')}
     ${stHint(T('Oynatıcıda altyazıyı kapatırsanız bu ayar da kapanır. Altyazı ayarları yalnızca bu cihazda geçerlidir.'))}`;
   },
 
@@ -1074,7 +1158,6 @@ async function stAction(a) {
     applySubStyle();
   } else if (a === 'sub-box') { store.set('subBox', !store.get('subBox', false)); applySubStyle(); }
   else if (a === 'sub-auto') store.set('subsOff', !store.get('subsOff', false));
-  else if (a === 'sub-align') store.set('subAlign', !store.get('subAlign', true));
   else if (a === 'rand-min') {
     const i = RAND_MIN.findIndex(x => x[0] === randPrefs().min);
     store.set('randMin', RAND_MIN[(i + 1) % RAND_MIN.length][0]);
@@ -1188,7 +1271,7 @@ const actWhen = a => new Date(a.at * 1000).toLocaleString(LOCALE, { day: 'numeri
 const actMin = s => s >= 3600 ? T('{h} sa {m} dk', { h: Math.floor(s / 3600), m: Math.floor(s % 3600 / 60) }) : T('{n} dk', { n: Math.max(1, Math.round(s / 60)) });
 function actRow(a, withDev) {
   const dev = (CL_DEV.list || []).find(d => d.id === a.device);
-  const who = a.device === 'local' ? T('Bu bilgisayar') : dev ? devName(dev) : T('Bilinmeyen cihaz');
+  const who = a.device === 'local' ? T(MERGED ? 'Yönetici' : 'Bu bilgisayar') : dev ? devName(dev) : T('Bilinmeyen cihaz');
   const online = /^o[mes]:/.test(a.key) ? ' · ' + T('Online') : '';
   let ic = 'wifi', what = T('Bağlandı'), extra = '';
   if (a.kind === 'watch') {
@@ -1366,15 +1449,79 @@ const HLS_CLIENT = Math.random().toString(36).slice(2) + Date.now().toString(36)
 // LG webOS can't take the progressive stream (unknown length, chunked): it plays the segmented HLS instead, like Apple.
 // Some webOS 4.x browsers only say "NetCast" in their user agent.
 const WEBOS = /Web0S|webOS|NetCast/i.test(UA);
-// Bigger, lit-up menu targets for the TV remote; ?tv forces it for testing on a computer.
-document.documentElement.classList.toggle('tv', WEBOS || /[?&]tv\b/.test(location.search));
-const streamMode = () => APPLE || WEBOS ? 'hls' : 'stream';
+const TIZEN = /Tizen|SmartTV|SMART-TV|VIDAA|Opera TV/i.test(UA);
+const TV_DEVICE = WEBOS || TIZEN || /HomeflixTV|Android TV|AFT|BRAVIA|GoogleTV/i.test(UA);
+document.documentElement.classList.toggle('tv', TV_DEVICE || /[?&]tv/.test(location.search));
+const streamMode = () => APPLE || WEBOS || TIZEN ? 'hls' : 'stream';
+// Surround (5.1) tracks keep speech on the centre channel. The Tesla browser plays them through its stereo output
+// without folding that channel in, so voices are barely audible: there the server sends a stereo mix that keeps
+// dialogue up front. On by default only in the Tesla; any device can switch it in the player's audio panel.
+const TESLA = /Tesla\//.test(UA);
+// The Tesla pauses its radio only when the browser asks for full audio focus. Chromium asks for it only for media
+// longer than 5 seconds, and our live stream reports just its first few seconds when it starts, so the car merely
+// lowered the radio under the film. A looping clip (6 s) asks for the focus whenever playback starts.
+// The car also brings the radio back as soon as the browser goes quiet: a pause, a seek, the wait for the next
+// live channel, a stall. So the clip is not digital silence but a 30 Hz hum at -54 dBFS, far below hearing and
+// below what car speakers play at that pitch, which keeps the browser "playing" through those gaps. Every start
+// (open, resume, channel change, recovery from a stall) still plays a fresh clip element on top, a new request the
+// car obeys if the radio came back anyway; the old element stops once the new one runs, so there is never a gap.
+const audioFocus = (() => {
+  let a = null, url = '', at = 0;
+  const clip = () => {
+    const rate = 8000, n = rate * 6, buf = new ArrayBuffer(44 + n * 2), d = new DataView(buf);
+    const w = (o, t) => { for (let i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); d.setUint32(16, 16, true);
+    d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, rate, true); d.setUint32(28, rate * 2, true);
+    d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, n * 2, true);
+    // 180 whole cycles of 30 Hz in 6 s, so the loop joins without a click; peak 64 of 32767 = -54 dBFS
+    for (let i = 0; i < n; i++) d.setInt16(44 + i * 2, Math.round(64 * Math.sin(2 * Math.PI * 30 * i / rate)), true);
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  };
+  const stop = x => { try { x.pause(); x.removeAttribute('src'); x.load(); } catch {} };
+  return {
+    hold() {
+      if (!TESLA) return;
+      if (a && !a.paused && Date.now() - at < 1500) return;  // play(), play and playing events come together
+      try {
+        url ||= clip();
+        const old = a, b = new Audio(url);
+        b.loop = true;
+        a = b;
+        at = Date.now();
+        b.play().then(() => { if (old && old !== a) stop(old); }).catch(() => { if (old && a === b) { a = old; } });
+      } catch {}
+    },
+    // Only once every player is closed: then the radio may come back.
+    release() {
+      if (!a || P.open || OP.open || LV.open) return;
+      stop(a);
+      a = null;
+    },
+  };
+})();
+const voiceMix = () => store.get('voiceMix', TESLA);
+const useVoiceMix = () => voiceMix() && !!P.info?.audio?.length;
+// Lower quality for slow connections: the server scales the picture down (Orijinal / 720p / 480p, kept per device).
+// It only applies when the source is bigger, and is dropped for this video when the server is too busy to re-encode.
+const QUALITY_W = { 720: 1280, 480: 854 };
+const qualityPref = () => +store.get('quality', 0) || 0;
+const qualityLimit = () => {
+  const q = qualityPref(), w = P.info?.video?.width || 0;
+  return q && !P.qOff && w > QUALITY_W[q] * 1.05 ? q : 0;
+};
+const qualityQs = () => qualityLimit() ? `&q=${qualityLimit()}` : '';
+const srcQualityLabel = () => {
+  const w = P.info?.video?.width || 0;
+  return w >= 3000 ? '4K' : w >= 1700 ? '1080p' : w >= 1200 ? '720p' : w ? '480p' : '';
+};
+const pickMode = () => (P.info.direct && P.audio === 0 && !useVoiceMix() && !qualityLimit()) ? 'direct' : streamMode();
 
 function pTime() { const v = V(); return P.mode !== 'direct' ? P.offset + (v.currentTime || 0) : (v.currentTime || 0); }
 function pDur() { const v = V(); return P.mode === 'direct' && isFinite(v.duration) && v.duration > 0 ? v.duration : (P.info?.duration || 0); }
 
 async function play(kind, id, opts = {}) {
   const pl = $('#player');
+  audioFocus.hold();
   if (!P.open) {
     P.open = true;
     pl.classList.add('open', 'ui', 'loading');
@@ -1384,7 +1531,7 @@ async function play(kind, id, opts = {}) {
     savePosition(true);
     pl.classList.add('loading');
   }
-  Object.assign(P, { kind, id, info: null, subs: null, subIdx: -1, audio: 0, next: null, upnextDismissed: false, lastSubHTML: '', retries: 0, openAfter: null });
+  Object.assign(P, { kind, id, info: null, subs: null, subIdx: -1, audio: 0, next: null, upnextDismissed: false, lastSubHTML: '', retries: 0, openAfter: null, qOff: false });
   hidePauseInfo();
   $('#p-subs').innerHTML = '';
   $('#upnext').classList.remove('open');
@@ -1403,7 +1550,7 @@ async function play(kind, id, opts = {}) {
   loadCredits(playingItem());
   document.title = `${info.title} · Lumbuz`;
   const start = opts.from !== undefined ? +opts.from : (info.resume > 30 ? info.resume : 0);
-  P.mode = info.direct ? 'direct' : streamMode();
+  P.mode = pickMode();
   loadSource(start);
   if (start > 30) toast(T('Kaldığın yerden devam ediliyor · {time}', { time: fmtTime(start) }));
   autoSubtitles();
@@ -1420,11 +1567,12 @@ function loadSource(t) {
   t = Math.max(0, t || 0);
   const base = `/play/${P.kind}/${P.id}`;
   const seq = ++P.loadSeq;
+  const vm = useVoiceMix() ? '&vm=1' : '';
   if (P.mode === 'hls') {
     P.offset = t;
-    api.get(`/api/hls/${P.kind}/${P.id}?a=${P.audio}&t=${t.toFixed(3)}&c=${HLS_CLIENT}`).then(r => {
+    api.get(`/api/hls/${P.kind}/${P.id}?a=${P.audio}&t=${t.toFixed(1)}&c=${HLS_CLIENT}${vm}${qualityQs()}`).then(r => {
       if (seq !== P.loadSeq || !P.open) return;
-      if (typeof r.start === 'number') P.offset = r.start;
+      if (typeof r.start === 'number' && !isNaN(r.start)) P.offset = r.start;
       v.src = r.url;
       P.hlsUrl = r.url;
       v.playbackRate = P.speed;
@@ -1434,17 +1582,20 @@ function loadSource(t) {
   }
   if (P.mode === 'stream') {
     P.offset = t;
-    if (!t) { v.src = `${base}?mode=stream&a=${P.audio}`; v.playbackRate = P.speed; v.play().catch(() => {}); return; }
-    // A copied stream starts on a keyframe near t, not at t, so ask the server where exactly and use that as the
-    // clock's offset; otherwise subtitles are seconds off after every resume or long jump.
+    if (!t) {
+      v.src = `${base}?mode=stream&a=${P.audio}${vm}${qualityQs()}`;
+      v.playbackRate = P.speed;
+      v.play().catch(() => {});
+      return;
+    }
     const go = s => {
       if (seq !== P.loadSeq || !P.open) return;
       P.offset = s;
-      v.src = `${base}?mode=stream&a=${P.audio}&t=${t.toFixed(3)}`;
+      v.src = `${base}?mode=stream&a=${P.audio}&t=${t.toFixed(1)}${vm}${qualityQs()}`;
       v.playbackRate = P.speed;
       v.play().catch(() => {});
     };
-    api.get(`/api/seek/${P.kind}/${P.id}?t=${t.toFixed(3)}`).then(r => go(typeof r.start === 'number' ? r.start : t), () => go(t));
+    api.get(`/api/seek/${P.kind}/${P.id}?t=${t.toFixed(1)}${qualityQs()}`).then(r => go(typeof r.start === 'number' && !isNaN(r.start) ? r.start : t), () => go(t));
     return;
   } else {
     P.offset = 0;
@@ -1460,6 +1611,14 @@ function loadSource(t) {
 function playbackFailed(t, code) {
   api.post('/api/client_error', { item: `${P.kind}:${P.id}`, mode: P.mode, code, t, retry: P.retries }).catch(() => {});
   if (P.mode === 'direct') { P.mode = streamMode(); return loadSource(t); }
+  // A lower quality needs the server to re-encode; when it can't (busy), play the original instead.
+  if (qualityLimit() && P.retries >= 1) {
+    P.qOff = true;
+    P.retries = 0;
+    P.mode = pickMode();
+    toast(T('Sunucu şu an meşgul, orijinal kalitede oynatılıyor'), 3000);
+    return loadSource(t);
+  }
   if (P.retries < 3) {
     const seq = P.loadSeq;
     P.retries++;
@@ -1545,6 +1704,8 @@ function closePlayerNow() {
   v.removeAttribute('src');
   v.load();
   P.open = false;
+  audioFocus.release();
+  try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none'; } catch {}
   P.loadSeq++;
   if (P.mode === 'hls' && P.hlsUrl) fetch(`/api/hls/stop?c=${HLS_CLIENT}&s=${P.hlsUrl.split('/')[2]}`, { method: 'POST', keepalive: true }).catch(() => {});
   P.hlsUrl = '';
@@ -1641,36 +1802,130 @@ function loadCredits(it) {
   return CREDITS.get(it.key);
 }
 
-// Same kind of title from the library: TMDb's recommendations first, then the rest of the series and shared genres.
-// Things already watched to the end sink to the back.
-function similarTitles(it, rec = [], n = 14) {
-  const rank = new Map(rec.map((tm, i) => [tm, i]));
-  const genres = genresOf(it);
-  return (it.kind === 's' ? S.series : S.titles).filter(x => x !== it).map(x => {
-    let s = genresOf(x).filter(g => genres.includes(g)).length + (parseFloat(x.r) || 0) / 20;
-    if (x.tm && rank.has(x.tm)) s += 4 + (40 - rank.get(x.tm)) / 20;
-    if (it.c && x.c === it.c) s += 3;
-    if (x.kind === 'm' && movieProgress(x)?.[2]) s -= 3;
-    return { x, s };
-  }).filter(o => o.s >= 1).sort((a, b) => b.s - a.s).slice(0, n).map(o => o.x);
+// HolyArrs Explore-inspired multi-signal similarity scorer:
+// Prioritizes TMDb recommendations > TMDb similar > shared director/keywords/actor > Jaccard genre match + era closeness.
+function similarTitles(it, crOrRec = {}, n = 14, col = null) {
+  const cr = Array.isArray(crOrRec) ? { rec: crOrRec } : (crOrRec || {});
+  const recDirect = cr.rec_direct || (cr.rec || []).slice(0, 20);
+  const recSim = cr.rec_sim || (cr.rec || []).slice(20);
+  const directRank = new Map(recDirect.map((tm, i) => [String(tm), i]));
+  const simRank = new Map(recSim.map((tm, i) => [String(tm), i]));
+  const shelves = cr.shelves || {};
+  const dirSet = new Set((shelves.director && shelves.director.keys) || []);
+  const actSet = new Set((shelves.actor && shelves.actor.keys) || []);
+  const kwMap = shelves.kw_matches || {};
+
+  const g1 = genresOf(it);
+  const g1Set = new Set(g1);
+  const y1 = parseInt(it.y) || 0;
+  const pool = (it.kind === 's' ? S.series : S.titles);
+
+  return pool.filter(x => x !== it && !(col && x.c && x.c === it.c)).map(x => {
+    let s = 0;
+    const xtm = x.tm ? String(x.tm) : '';
+    let strong = false;
+
+    if (xtm && directRank.has(xtm)) {
+      s += 26 - directRank.get(xtm) * 0.45;
+      strong = true;
+    } else if (xtm && simRank.has(xtm)) {
+      s += 13 - simRank.get(xtm) * 0.25;
+      strong = true;
+    }
+
+    if (dirSet.has(x.key)) { s += 9; strong = true; }
+    if (actSet.has(x.key)) { s += 4.5; }
+    if (kwMap[x.key]) { s += Math.min(12, kwMap[x.key] * 3.5); strong = true; }
+
+    // Jaccard genre similarity so broad multi-genre titles don't match everything
+    const g2 = genresOf(x);
+    if (g1.length && g2.length) {
+      let inter = 0;
+      for (const g of g2) if (g1Set.has(g)) inter++;
+      if (inter > 0) {
+        const union = g1.length + g2.length - inter;
+        s += (inter / union) * 6.5 + (inter >= 2 ? 1.5 : 0);
+      }
+    }
+
+    // Era / decade proximity
+    const y2 = parseInt(x.y) || 0;
+    if (y1 && y2) {
+      const diff = Math.abs(y1 - y2);
+      if (diff <= 6) s += 1.4;
+      else if (diff <= 14) s += 0.6;
+    }
+
+    // Small rating tie-breaker (won't override relevance)
+    s += (parseFloat(x.r) || 0) / 15;
+
+    // Collection boost when not excluded
+    if (!col && it.c && x.c === it.c) s += 4;
+
+    // Gently push already-watched movies down
+    if (x.kind === 'm' && movieProgress(x)?.[2]) s -= 1.8;
+
+    return { x, s, strong };
+  }).filter(o => o.strong || o.s >= 2.2)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, n)
+    .map(o => o.x);
+}
+
+function fillDetailSimilar(it, cr, col) {
+  if (detailKey !== it.key) return;
+  const box = $('#detail-similar');
+  if (!box || !cr) return;
+
+  const byKey = new Map([...S.titles, ...S.series].map(x => [x.key, x]));
+  const sections = [];
+
+  // 1. Smart "Similar Movies / Series" using TMDb recommendations + keywords + Jaccard genres
+  const sim = similarTitles(it, cr, 12, col);
+  if (sim.length) {
+    sections.push(`<div class="section"><div class="section-head"><h3>${T(it.kind === 's' ? 'Benzer Diziler' : 'Benzer Filmler')}</h3></div><div class="grid">${sim.map(x => posterCard(x, { caption: true })).join('')}</div></div>`);
+  }
+
+  // 2. HolyArrs-style "More from Director / Creator" shelf
+  const shelves = cr.shelves || {};
+  if (shelves.director && shelves.director.keys && shelves.director.keys.length) {
+    const items = shelves.director.keys.map(k => byKey.get(k)).filter(x => x && x !== it);
+    if (items.length) {
+      const dn = shelves.director.name;
+      sections.push(`<div class="section"><div class="section-head"><h3>${T(it.kind === 's' ? 'Yaratıcıdan Daha Fazlası' : 'Yönetmenden Daha Fazlası')}: <button type="button" class="person-link" data-person-name="${esc(dn)}">${esc(dn)}</button></h3></div><div class="grid">${items.map(x => posterCard(x, { caption: true })).join('')}</div></div>`);
+    }
+  }
+
+  // 3. HolyArrs-style "More with Lead Actor" shelf
+  if (shelves.actor && shelves.actor.keys && shelves.actor.keys.length >= 2) {
+    const items = shelves.actor.keys.map(k => byKey.get(k)).filter(x => x && x !== it);
+    if (items.length >= 2) {
+      const an = shelves.actor.name;
+      sections.push(`<div class="section"><div class="section-head"><h3>${T('Başrolden Daha Fazlası')}: <button type="button" class="person-link" data-person-name="${esc(an)}">${esc(an)}</button></h3></div><div class="grid">${items.map(x => posterCard(x, { caption: true })).join('')}</div></div>`);
+    }
+  }
+
+  if (sections.length) box.innerHTML = sections.join('');
 }
 
 function pauseHTML(it, cr) {
   const ep = P.kind === 'e' ? P.info.sub : '';
   const date = cr.date ? new Date(cr.date).toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  const dirHTML = (cr.directors || []).map(n => `<button type="button" class="person-link" data-person-name="${esc(n)}">${esc(n)}</button>`).join(', ');
+  const wriHTML = (cr.writers || []).map(n => `<button type="button" class="person-link" data-person-name="${esc(n)}">${esc(n)}</button>`).join(', ');
   const facts = [
-    [it.kind === 's' ? 'Yaratıcı' : 'Yönetmen', (cr.directors || []).join(', ')],
-    ['Senaryo', (cr.writers || []).join(', ')],
-    ['Ülke', (cr.countries || []).map(regionName).join(', ')],
-    [it.kind === 's' ? 'İlk yayın' : 'Vizyon', date],
-    ['Orijinal ad', it.ot && fold(it.ot) !== fold(it.t) ? it.ot : ''],
-  ].filter(f => f[1]).map(([k, v]) => `<div><span>${T(k)}</span><b>${esc(v)}</b></div>`).join('');
-  const cast = (cr.cast || []).map(p => `<div class="pp-person">
+    [it.kind === 's' ? 'Yaratıcı' : 'Yönetmen', dirHTML, true],
+    ['Senaryo', wriHTML, true],
+    ['Ülke', (cr.countries || []).map(regionName).join(', '), false],
+    [it.kind === 's' ? 'İlk yayın' : 'Vizyon', date, false],
+    ['Orijinal ad', it.ot && fold(it.ot) !== fold(it.t) ? it.ot : '', false],
+  ].filter(f => f[1]).map(([k, v, raw]) => `<div><span>${T(k)}</span><b>${raw ? v : esc(v)}</b></div>`).join('');
+  const cast = (cr.cast || []).map(p => `<div class="pp-person clickable" role="button" tabindex="0" data-person-id="${p.id || ''}" data-person-name="${esc(p.n)}" title="${esc(p.n)}">
       <div class="pp-face">${icon('user')}${p.p ? `<img src="/img/person${esc(p.p)}" alt="" loading="lazy" onload="this.classList.add('ok')" onerror="this.remove()">` : ''}</div>
       <b>${esc(p.n)}</b>${p.c ? `<small>${esc(p.c)}</small>` : ''}</div>`).join('');
   const castBlock = cast ? `<div class="pp-sec"><h4>${T('Oyuncular')}</h4><div class="pp-row">${cast}</div></div>`
     : it.tm && !cr.done ? `<div class="pp-sec"><h4>${T('Oyuncular')}</h4><div class="spin"></div></div>` : '';
-  const similar = similarTitles(it, cr.rec).map(x => `<button class="pp-card" data-p="similar" data-key="${x.key}" title="${esc(x.t)}">
+  const similar = similarTitles(it, cr).map(x => `<button class="pp-card" data-p="similar" data-key="${x.key}" title="${esc(x.t)}">
       <div class="art">${artHTML(x, 185)}</div><b>${esc(x.t)}</b><small>${esc(x.y || '')}${x.r ? ` · ★ ${esc(x.r)}` : ''}</small></button>`).join('');
   return `<div class="pp-inner">
     <div class="pp-main">
@@ -1743,43 +1998,11 @@ function parseSubs(text) {
 function setSubs(text, label, source) {
   const cues = parseSubs(text || '');
   if (!cues.length) { toast(T('Altyazı dosyası okunamadı')); return false; }
-  P.subs = { cues, label, source, text, align: '' };
+  P.subs = { cues, label, source };
   P.lastSubHTML = null;
   toast(`${icon('cc')} ${T('Altyazı')}: <b>${esc(tx(label))}</b>`);
   if ($('#p-panel').classList.contains('open')) renderPanel();
-  // Subtitles from the internet or from a file are often made for another release of the film; line them up with
-  // the sound. Embedded tracks come with the video itself and are already in sync.
-  if (!source.startsWith('emb') && store.get('subAlign', true)) alignSubs(false);
   return true;
-}
-// The server compares the subtitle with where people talk in the film and answers with a shift (and, for a copy at
-// another frame rate, a stretch). The first subtitle for a video takes about a minute, later ones a few seconds.
-async function alignSubs(manual) {
-  const subs = P.subs, k = P.kind, id = P.id;
-  if (!subs || subs.align === 'working' || P.kind === 'v') return;
-  const same = () => P.subs === subs && P.kind === k && P.id === id && P.open;
-  const done = (state, msg) => { subs.align = state; if (msg && (manual || state === 'done')) toast(msg, 3500); if ($('#p-panel').classList.contains('open') && same()) renderPanel(); };
-  subs.align = 'working';
-  if (manual) toast(T('Altyazı filmin sesine göre hizalanıyor…'), 3000);
-  if ($('#p-panel').classList.contains('open')) renderPanel();
-  let r;
-  try {
-    r = await api.post(`/api/subs/align/${k}/${id}?a=${P.audio}`, { text: subs.text });
-    for (let i = 0; r.state === 'working' && i < 200; i++) {
-      await new Promise(res => setTimeout(res, 3000));
-      if (!same()) return;
-      r = await api.get(`/api/subs/align/status/${r.key}`);
-    }
-  } catch (e) { r = { state: 'failed' }; }
-  if (!same()) return;
-  if (r.state !== 'done' || !r.ok) return done('unsure', T('Altyazı sesle eşleştirilemedi. Senkronu elle ayarlayabilirsiniz.'));
-  const ratio = +r.ratio || 1, off = +r.offset || 0;
-  if (ratio === 1 && Math.abs(off) < 0.3) return done('done', manual ? T('Altyazı zaten filmle uyumlu') : '');
-  subs.cues = subs.cues.map(c => ({ s: c.s * ratio + off, e: c.e * ratio + off, h: c.h }));
-  P.subDelay = 0;
-  P.lastSubHTML = null;
-  const dec = n => LANG === 'en' ? n : n.replace('.', ',');
-  done('done', T('Altyazı sese göre hizalandı ({v} sn)', { v: (off > 0 ? '+' : '') + dec(off.toFixed(1)) }));
 }
 function renderSubtitle(t) {
   const el = $('#p-subs');
@@ -1807,25 +2030,19 @@ function autoSubtitles() {
   const info = P.info;
   if (!info || P.kind === 'v' || store.get('subsOff', false)) return;
   const k = P.kind, id = P.id;
-  // A Turkish (or unlabeled) file with the video comes first; one in another language only if no Turkish one is found.
-  const loc = info.local_subs[0];
-  if (loc && loc.lang !== 'en') return loadServerSub(`/sub/${k}/${id}/local/0`, loc.label, 'local:0');
+  if (info.local_subs.length) return loadServerSub(`/sub/${k}/${id}/local/0`, info.local_subs[0].label, 'local:0');
   const turkishAudio = info.audio.some(a => ['tur', 'tr'].includes(a.lang));
   const tr = info.subs.find(s => ['tur', 'tr'].includes(s.lang));
   if (tr && !turkishAudio) return loadServerSub(`/sub/${k}/${id}/embedded/${tr.index}`, tr.label, 'emb:' + tr.index);
-  if (!turkishAudio) autoOnlineSub(k, id).then(found => {
-    if (!found && loc && P.kind === k && P.id === id && !P.subs && !store.get('subsOff', false)) loadServerSub(`/sub/${k}/${id}/local/0`, loc.label, 'local:0');
-  });
-  else if (loc) loadServerSub(`/sub/${k}/${id}/local/0`, loc.label, 'local:0');
+  if (!turkishAudio) autoOnlineSub(k, id);
 }
 // No Turkish subtitle with the video: the server looks one up on OpenSubtitles (once; it keeps the file, so it
 // also works offline later). Quietly does nothing without internet, and never replaces a subtitle picked meanwhile.
 async function autoOnlineSub(k, id) {
   let text = '';
   try { const r = await fetch(`/sub/${k}/${id}/auto`); if (r.status === 200) text = await r.text(); } catch (e) {}
-  if (!text || P.kind !== k || P.id !== id || P.subs || store.get('subsOff', false)) return false;
+  if (!text || P.kind !== k || P.id !== id || P.subs || store.get('subsOff', false)) return;
   if (setSubs(text, 'Türkçe (internet)', 'auto')) P.info.auto_sub = true;
-  return true;
 }
 function loadSubFile(file) {
   if (!file) return;
@@ -1853,8 +2070,14 @@ function renderPanel(view = 'main') {
     return;
   }
   const src = P.subs?.source || 'off';
+  const optQ = (on, attrs, label, small = '') => `<button class="opt${on ? ' on' : ''}" ${attrs}>${icon('check', 'chk')}<span>${label}</span>${small ? `<small>${small}</small>` : ''}</button>`;
+  const qNow = qualityLimit(), srcW = info.video?.width || 0;
+  const qualities = [720, 480].filter(q => srcW > QUALITY_W[q] * 1.05);
+  const quality = qualities.length ? `<h5>${T('Kalite')}</h5>` + optQ(!qNow, 'data-p="quality" data-v="0"', T('Orijinal'), srcQualityLabel())
+    + qualities.map(q => optQ(qNow === q, `data-p="quality" data-v="${q}"`, q + 'p', T(q === 720 ? 'yavaş internet' : 'çok yavaş internet'))).join('') : '';
   const opt = (on, attrs, label, small = '') => `<button class="opt${on ? ' on' : ''}" ${attrs}>${icon('check', 'chk')}<span>${esc(tx(label))}</span>${small ? `<small>${esc(tx(small))}</small>` : ''}</button>`;
-  const audio = (info.audio.length ? info.audio : [{ index: 0, label: 'Varsayılan' }]).map(a => opt(P.audio === a.index, `data-p="audio" data-i="${a.index}"`, a.label, a.codec ? a.codec.toUpperCase() : '')).join('');
+  const audio = (info.audio.length ? info.audio : [{ index: 0, label: 'Varsayılan' }]).map(a => opt(P.audio === a.index, `data-p="audio" data-i="${a.index}"`, a.label, a.codec ? a.codec.toUpperCase() : '')).join('')
+    + (P.info.audio.length ? `<button class="opt${voiceMix() ? ' on' : ''}" data-p="voice-mix" aria-pressed="${voiceMix()}">${icon('check', 'chk')}<span>${T('Konuşmaları öne çıkar')}</span><small>${T('yüksek ses')}</small></button>` : '');
   let subs = opt(src === 'off', 'data-p="sub-off"', 'Kapalı');
   subs += info.local_subs.map(s => opt(src === 'local:' + s.index, `data-p="sub" data-url="/sub/${P.kind}/${P.id}/local/${s.index}" data-src="local:${s.index}" data-label="${esc(s.label)}"`, s.label, 'dosya')).join('');
   if (info.auto_sub) subs += opt(src === 'auto', `data-p="sub" data-url="/sub/${P.kind}/${P.id}/auto" data-src="auto" data-label="Türkçe (internet)"`, 'Türkçe (internet)', 'otomatik');
@@ -1864,12 +2087,11 @@ function renderPanel(view = 'main') {
   subs += `<button class="opt" data-p="sub-file">${icon('upload')}<span>${T('Dosyadan yükle…')}</span></button>`;
   const size = store.get('subSize', 'm');
   const dec = n => LANG === 'en' ? n : n.replace('.', ',');
-  pn.innerHTML = `<div class="cols"><div class="col"><h5>${T2('Ses', 'Audio')}</h5>${audio}</div><div class="col"><h5>${T('Altyazı')}</h5>${subs}</div></div>
+  pn.innerHTML = `<div class="cols"><div class="col"><h5>${T2('Ses', 'Audio')}</h5>${audio}${quality}</div><div class="col"><h5>${T('Altyazı')}</h5>${subs}</div></div>
     <div class="foot">
       <span>${T('Boyut')}</span><div class="seg">${[['s', 'Küçük'], ['m', 'Orta'], ['l', 'Büyük']].map(([k, l]) => `<button class="${size === k ? 'on' : ''}" data-p="sub-size" data-v="${k}">${T(l)}</button>`).join('')}</div>
       <span>${T('Senkron')}</span><div class="seg"><button data-p="sub-delay" data-v="-0.5">${dec('−0.5')}</button><button class="on" style="min-width:58px">${T('{v} sn', { v: (P.subDelay > 0 ? '+' : '') + dec(P.subDelay.toFixed(1)) })}</button><button data-p="sub-delay" data-v="0.5">${dec('+0.5')}</button></div>
       <div class="seg"><button class="${store.get('subBox', false) ? 'on' : ''}" data-p="sub-box">${T('Arka plan')}</button></div>
-      ${P.subs ? `<div class="seg"><button class="${P.subs.align === 'done' ? 'on' : ''}" data-p="sub-align"${P.subs.align === 'working' ? ' disabled' : ''}>${T(P.subs.align === 'working' ? 'Hizalanıyor…' : P.subs.align === 'done' ? 'Sese göre hizalandı' : 'Sese göre hizala')}</button></div>` : ''}
     </div>`;
 }
 function applySubStyle() {
@@ -1916,8 +2138,27 @@ async function playerAction(a, el) {
       if (i === P.audio) return;
       const t = pTime();
       P.audio = i;
-      P.mode = (P.info.direct && i === 0) ? 'direct' : streamMode();
+      P.mode = pickMode();
       loadSource(t);
+      return renderPanel();
+    }
+    case 'quality': {
+      const q = +el.dataset.v;
+      const t = pTime();
+      store.set('quality', q);
+      P.qOff = false;
+      P.retries = 0;
+      P.mode = pickMode();
+      loadSource(t);
+      toast(q ? T('Kalite: {v}', { v: q + 'p' }) : T('Orijinal kalite'), 1400);
+      return renderPanel();
+    }
+    case 'voice-mix': {
+      const t = pTime();
+      store.set('voiceMix', !voiceMix());
+      P.mode = pickMode();
+      loadSource(t);
+      toast(T(voiceMix() ? 'Konuşmalar öne çıkarıldı' : 'Orijinal ses'), 1400);
       return renderPanel();
     }
     case 'sub-off': P.subs = null; store.set('subsOff', true); P.lastSubHTML = null; return renderPanel();
@@ -1931,7 +2172,6 @@ async function playerAction(a, el) {
     }
     case 'sub-size': store.set('subSize', el.dataset.v); applySubStyle(); return renderPanel();
     case 'sub-box': store.set('subBox', !store.get('subBox', false)); applySubStyle(); return renderPanel();
-    case 'sub-align': if (P.subs) { P.subs.align = ''; alignSubs(true); } return;
     case 'sub-delay': P.subDelay = Math.round((P.subDelay + parseFloat(el.dataset.v)) * 10) / 10; P.lastSubHTML = null; return renderPanel();
   }
 }
@@ -1951,9 +2191,14 @@ function wirePlayer() {
   v.addEventListener('waiting', () => pl.classList.add('loading'));
   v.addEventListener('seeking', () => pl.classList.add('loading'));
   ['playing', 'canplay', 'seeked'].forEach(e => v.addEventListener(e, () => pl.classList.remove('loading')));
-  v.addEventListener('playing', () => { P.retries = 0; });
-  v.addEventListener('play', () => { $('#p-playicon').setAttribute('href', '#i-pause'); hidePauseInfo(); showUI(); });
+  v.addEventListener('playing', () => { P.retries = 0; if (P.open) audioFocus.hold(); });
+  const mState = st => { try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = st; } catch {} };
+  v.addEventListener('play', () => {
+    if (P.open) audioFocus.hold();  // a resume after a pause has to stop the radio again
+    $('#p-playicon').setAttribute('href', '#i-pause'); hidePauseInfo(); showUI(); mState('playing');
+  });
   v.addEventListener('pause', () => {
+    if (P.open) mState('paused');
     $('#p-playicon').setAttribute('href', '#i-play'); showUI(); savePosition();
     clearTimeout(P.pauseT); P.pauseT = setTimeout(showPauseInfo, 900);
   });
@@ -1977,8 +2222,12 @@ function wirePlayer() {
     if (b) { e.stopPropagation(); return playerAction(b.dataset.p, b); }
     if (e.target.closest('.p-panel, .upnext, .p-bottom, .p-top, .pp-main, .pp-sec')) return;
     if ($('#p-panel').classList.contains('open')) { $('#p-panel').classList.remove('open'); return; }
-    if (matchMedia('(hover: none)').matches && !pl.classList.contains('ui')) return showUI();
-    togglePlay();
+    // A tap/click on the picture only shows or hides the controls and time bar.
+    // Pausing is done with the play/pause button, Space/K, OK on a remote or the media keys.
+    if (pl.classList.contains('ui') && !V().paused && matchMedia('(hover: none)').matches) {
+      clearTimeout(P.hideT); pl.classList.remove('ui'); pl.classList.add('idle'); return;
+    }
+    showUI();
   });
   pl.addEventListener('dblclick', e => { if (!e.target.closest('.p-bottom, .p-top, .p-panel, .upnext, .p-pause')) toggleFullscreen(); });
 
@@ -2272,7 +2521,7 @@ function clipNext() {
 // 'om:<tmdb>' (movie) and 'os:<tmdb>' (series); progress keys 'om:<tmdb>' and 'oe:<tmdb>:<season>:<episode>'.
 // Online images come through the Lumbuz server, which keeps a copy, so devices without internet see them too.
 const TMDB_IMG = '/img/tmdb/';
-const OL = { home: null, loading: false, error: false, items: new Map(), details: new Map(), q: '', searchT: 0, pageT: 0 };
+const OL = { kids: null, cols: new Map(), colsLoaded: false, home: null, loading: false, error: false, items: new Map(), details: new Map(), q: '', searchT: 0, pageT: 0 };
 
 function onlineItem(d) {
   const kind = d.kind === 's' || d.kind === 'os' ? 'os' : 'om';
@@ -2301,6 +2550,71 @@ function onlineContinueCard(c) {
       <div class="shade"><strong>${esc(c.title)}</strong><span>${esc(tx(c.sub || ''))}${c.dur ? `${c.sub ? ' · ' : ''}${fmtLeft(c.pos, c.dur)}` : ''}</span></div>
       ${pct ? `<div class="pbar progress-line"><i style="width:${pct}%"></i></div>` : ''}
     </div></div>`;
+}
+
+/* ---------------- online rows under the library (online site) */
+function onlineBrowse(kind) {
+  const box = $('#online-browse');
+  if (!box) return;
+  if (!OL.home) {
+    if (OL.loading || OL.error) return;
+    OL.loading = true;
+    api.get('/api/online/home').then(h => { OL.home = h; if (h.embed) S.embed = h.embed; }).catch(() => { OL.error = true; })
+      .finally(() => { OL.loading = false; if (OL.home && S.view === kind) onlineBrowse(kind); });
+    return;
+  }
+  const k = kind === 'movies' ? 'm' : 's', g = S.browse[kind].genre;
+  const hasGenre = it => !g || (it.g || '').split(', ').some(x => x === g || x === tx(g));
+  const html = OL.home.rows.filter(r => r.items.length && r.items[0].kind === k)
+    .map(r => row(r.title, r.items.map(onlineItem).filter(it => !localOf(it) && hasGenre(it)))).join('');
+  box.innerHTML = html ? `<div class="page-head"><h2>${T("Online'da İzle")}</h2><span class="count">${T('İnternetten açılır')}</span></div><div class="rows">${html}</div>` : '';
+  wireRails(box);
+}
+
+/* ---------------- online film series under the library's collections (online site) */
+// Each part is the library's own copy when there is one, else the online title.
+const colPart = d => { const o = onlineItem(d); return localOf(o) || o; };
+
+async function onlineCollections() {
+  const box = $('#online-cols');
+  if (!box) return;
+  if (!OL.colsLoaded) {
+    let data;
+    try { data = await api.get('/api/online/collections'); } catch { return; }
+    data.items.forEach(c => OL.cols.set('oc:' + c.id, { ...c, kind: 'oc', key: 'oc:' + c.id, online: true }));
+    OL.colsLoaded = true;
+    if (S.view !== 'collections' || !$('#online-cols')) return;
+  }
+  const cols = [...OL.cols.values()].filter(c => !S.colById.has(String(c.id)));
+  $('#online-cols').innerHTML = cols.length ? `<div class="page-head"><h2>${T('Online Koleksiyonlar')}</h2><span class="count">${T('{n} seri', { n: cols.length })}</span></div>
+    <div class="grid cols">${cols.map(onlineCollectionCard).join('')}</div>` : '';
+}
+
+function onlineCollectionCard(c) {
+  const stack = c.parts.filter(p => p.op).slice(0, 3).map(p => `<img src="${TMDB_IMG}w342${p.op}" alt="" loading="lazy">`).join('');
+  const art = c.ob ? `<img src="${TMDB_IMG}w1280${c.ob}" alt="" loading="lazy" decoding="async" onload="this.classList.add('ok')" onerror="this.remove()">` : '';
+  return `<div class="card col" tabindex="0" role="button" data-open="${c.key}" aria-label="${esc(c.name)}">
+    <div class="art"><div class="ph" style="--h:${hue(c.name)}"></div>${art}<div class="stack">${stack}</div>
+      <span class="flag ol" title="Online">${icon('online')}</span>
+      <div class="shade"><strong>${esc(c.name)}</strong><span>${T('{n} film', { n: c.parts.length })}</span></div>
+    </div></div>`;
+}
+
+function renderOnlineCollectionDetail(c) {
+  const parts = c.parts.map(colPart);
+  const first = parts[0];
+  const play = first.online ? `data-oplay="m:${first.tm}"` : `data-play="m:${first.id}"`;
+  const years = c.parts.map(p => parseInt(p.y)).filter(Boolean);
+  const meta = [`<span>${T('{n} film', { n: parts.length })}</span>`, years.length ? `<span>${Math.min(...years)}–${Math.max(...years)}</span>` : '']
+    .filter(Boolean).join('<i class="sep"></i>');
+  $('#detail-sheet').innerHTML = `
+    <button class="close" data-action="close-detail" aria-label="${T('Kapat')}">${icon('x')}</button>
+    ${detailHero(c, c.name, `<button class="btn btn-play" ${play}>${icon('play', 'fill')}${T('Seriye Başla')}</button>`, meta)}
+    <div class="d-body">
+      ${c.ov ? `<p class="plot" style="font-size:16px;color:#e4e4e7;margin:14px 0 0;max-width:760px;line-height:1.6">${esc(c.ov)}</p>` : ''}
+      <div class="section"><div class="section-head"><h3>${T('Filmler')}</h3><span style="color:var(--dim);font-size:14px">${T('Çıkış sırasına göre')}</span></div>
+      <div class="grid">${parts.map(t => posterCard(t, { caption: true })).join('')}</div></div>
+    </div>`;
 }
 
 /* ---------------- the Online tab */
@@ -2414,6 +2728,8 @@ function renderOnlineDetail(it, data) {
   } else {
     actions = `<button class="btn btn-play" id="series-play" data-oplay="">${icon('play', 'fill')}${T('Oynat')}</button>${listButton(it)}${localBtn}`;
   }
+  actions += trailerButton(`tmdb:${it.kind === 'om' ? 'm' : 's'}:${tm}`);
+  if (it.kind === 'os') actions += '<span id="follow-slot"></span>';
   const extra = [];
   if (it.kind === 'om' && it.rt) extra.push(`<span>${fmtRuntime(it.rt)}</span>`);
   if (it.kind === 'os' && it.seasons?.length) extra.push(`<span>${T('{n} sezon', { n: it.seasons.length })}</span>`);
@@ -2434,6 +2750,7 @@ function renderOnlineDetail(it, data) {
       ${rec.length ? `<div class="section"><div class="section-head"><h3>${T('Benzer İçerikler')}</h3></div><div class="grid">${rec.map(x => posterCard(x, { caption: true })).join('')}</div></div>` : ''}
     </div>`;
   fillProviders(data?.prov, detailKey);
+  if (it.kind === 'os') fillFollow({ key: '', tm });
 }
 
 // Where "Play" starts a series: after the last episode watched (or in it, if unfinished), else the first one.
@@ -2506,6 +2823,7 @@ async function playOnline(spec, opts = {}) {
   const prog = kind === 'm' ? info.progress : info.progress?.[`${s}:${e}`];
   const start = opts.from !== undefined ? opts.from : prog && !prog[2] && prog[0] > 30 ? prog[0] : 0;
   const el = $('#oplayer');
+  audioFocus.hold();
   if (OP.open) saveOnline(true);
   else {
     OP.open = true;
@@ -2541,6 +2859,7 @@ function saveOnline(beacon = false, finished = false) {
 function closeOnlineNow() {
   saveOnline(true);
   OP.open = false;
+  audioFocus.release();
   clearTimeout(OP.nextT);
   oFrame().src = 'about:blank';
   $('#oplayer').classList.remove('open');
@@ -3179,6 +3498,7 @@ async function openLive(id) {
   if (!LV.pool.has(id)) await loadLive();
   const ch = liveFind(id);
   if (!ch) return toast(T('Kanal bulunamadı.'));
+  audioFocus.hold();
   if (!LV.open) {
     LV.open = true;
     LV.pcat = '';
@@ -3263,7 +3583,7 @@ function liveAttempt(ch, tries, i, seq) {
   const v = lVideo();
   clearTimeout(LV.failT);
   LV.failT = setTimeout(next, 20000);  // nothing on screen after 20 s: try the next way
-  v.onplaying = () => { if (seq === LV.seq) { clearTimeout(LV.failT); $('#l-loading').classList.add('off'); } };
+  v.onplaying = () => { if (seq === LV.seq) { clearTimeout(LV.failT); $('#l-loading').classList.add('off'); audioFocus.hold(); } };
   v.onerror = () => next();
   const start = () => v.play().catch(() => { v.muted = true; updateLiveVol(); v.play().catch(() => {}); });
   if (mode === 'native') {
@@ -3277,7 +3597,7 @@ function liveAttempt(ch, tries, i, seq) {
     const hls = new Hls({
       // Start at a good guess of ~5 Mbit/s (720p-1080p) instead of measuring first, and keep a short buffer:
       // a live channel needs little, and switching channels throws it away anyway.
-      abrEwmaDefaultEstimate: 5e6, maxBufferLength: 20, backBufferLength: 20, liveSyncDurationCount: 3,
+      abrEwmaDefaultEstimate: 5e6, maxBufferLength: TV_DEVICE ? 15 : 20, maxMaxBufferLength: TV_DEVICE ? 24 : 40, backBufferLength: TV_DEVICE ? 8 : 20, liveSyncDurationCount: 3,
       capLevelToPlayerSize: true, startFragPrefetch: true, manifestLoadingMaxRetry: 1, levelLoadingMaxRetry: 2,
     });
     LV.hls = hls;
@@ -3364,6 +3684,7 @@ function liveAction(a) {
 
 function closeLiveNow() {
   LV.open = false;
+  audioFocus.release();
   clearTimeout(LV.failT);
   LV.seq++;
   stopLiveMedia();
@@ -3497,6 +3818,13 @@ document.addEventListener('click', async e => {
     const it = kind === 'm' ? S.movieToTitle.get(+id) : null;
     return play(kind, +id, { title: it?.t, ...(pl.dataset.from !== undefined ? { from: +pl.dataset.from } : {}) });
   }
+  if (t.closest('[data-trailer-close]') || (t.id === 'trailer-modal')) return closeTrailer();
+  const trl = t.closest('[data-trailer]');
+  if (trl) return openTrailer(trl.dataset.trailer, trl);
+  const fol = t.closest('[data-follow]');
+  if (fol) return toggleFollow(fol);
+  const fck = t.closest('[data-follow-check]');
+  if (fck) return followCheck(fck);
   const lst = t.closest('[data-list]');
   if (lst) return toggleList(lst.dataset.list, lst);
   const open = t.closest('[data-open]');
@@ -3579,3 +3907,171 @@ async function boot() {
   pollStatus(true);
 }
 boot();
+
+
+/* ================================================================ Person Info & Filmography (HolyArrs-style) */
+function fillDetailCredits(cr, key, kind) {
+  if (detailKey !== key) return;
+  const box = $('#detail-credits');
+  if (!box || !cr) return;
+  const dirs = cr.directors || [];
+  const cast = cr.cast || [];
+  if (!dirs.length && !cast.length) return;
+  const dirHTML = dirs.length
+    ? `<div class="d-directors"><span>${T(kind === 's' ? 'Yaratıcı' : 'Yönetmen')}:</span> ${dirs.map(n => `<button type="button" class="person-link" data-person-name="${esc(n)}">${esc(n)}</button>`).join(', ')}</div>`
+    : '';
+  const castHTML = cast.length
+    ? `<div class="pp-row d-cast-row">${cast.map(p => `<div class="pp-person clickable" role="button" tabindex="0" data-person-id="${p.id || ''}" data-person-name="${esc(p.n)}" title="${esc(p.n)}">
+        <div class="pp-face">${icon('user')}${p.p ? `<img src="/img/person${esc(p.p)}" alt="" loading="lazy" onload="this.classList.add('ok')" onerror="this.remove()">` : ''}</div>
+        <b>${esc(p.n)}</b>${p.c ? `<small>${esc(p.c)}</small>` : ''}</div>`).join('')}</div>`
+    : '';
+  box.innerHTML = `<div class="section d-credits-sec">
+    <div class="section-head"><h3>${T('Oyuncular ve Ekip')}</h3></div>
+    ${dirHTML}
+    ${castHTML}
+  </div>`;
+}
+
+let _personModalData = null;
+let _personModalTab = 'all';
+
+function ensurePersonModal() {
+  let el = $('#person-modal');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'person-modal';
+    el.className = 'pm-backdrop';
+    el.innerHTML = `<div class="pm-sheet" role="dialog" aria-modal="true"><div class="pm-body"></div></div>`;
+    document.body.appendChild(el);
+    el.addEventListener('click', e => {
+      if (e.target === el || e.target.closest('[data-pm-close]')) closePersonModal();
+      const tab = e.target.closest('[data-pm-tab]');
+      if (tab) { _personModalTab = tab.dataset.pmTab; renderPersonModal(); return; }
+      const bioBtn = e.target.closest('[data-pm-bio-toggle]');
+      if (bioBtn) {
+        const p = el.querySelector('.pm-bio');
+        if (p) { p.classList.toggle('expanded'); bioBtn.textContent = p.classList.contains('expanded') ? T('Daha az') : T('Devamını oku'); }
+        return;
+      }
+      const item = e.target.closest('[data-pm-local]');
+      if (item && item.dataset.pmLocal) {
+        const lk = item.dataset.pmLocal;
+        closePersonModal();
+        if (P && P.open && typeof closePlayer === 'function') closePlayer();
+        if (typeof openDetail === 'function') openDetail(lk);
+      }
+    });
+  }
+  return el;
+}
+
+function closePersonModal() {
+  const el = $('#person-modal');
+  if (el) el.classList.remove('open');
+}
+
+async function openPersonModal(id, name) {
+  const el = ensurePersonModal();
+  el.classList.add('open');
+  _personModalData = null;
+  _personModalTab = 'all';
+  el.querySelector('.pm-body').innerHTML = `<button class="pm-close" data-pm-close="1" aria-label="${T('Kapat')}">${icon('x')}</button>
+    <div class="pm-loading"><div class="spin"></div><p>${esc(name || '')}</p></div>`;
+  const qs = new URLSearchParams();
+  if (id) qs.set('id', id);
+  if (name) qs.set('name', name);
+  try {
+    const data = await api.get('/api/person?' + qs.toString());
+    _personModalData = data;
+    renderPersonModal();
+  } catch {
+    el.querySelector('.pm-body').innerHTML = `<button class="pm-close" data-pm-close="1" aria-label="${T('Kapat')}">${icon('x')}</button>
+      <div class="pm-loading"><p>${T('Kişi bilgileri alınamadı.')}</p></div>`;
+  }
+}
+
+function renderPersonModal() {
+  const el = $('#person-modal');
+  const d = _personModalData;
+  if (!el || !d) return;
+
+  const deptMap = { Acting: 'Oyuncu', Directing: 'Yönetmen', Writing: 'Senarist', Production: 'Yapımcı', Creator: 'Yaratıcı' };
+  const deptLabel = deptMap[d.known_for_department] || d.known_for_department || '';
+
+  let ageStr = '';
+  if (d.birthday) {
+    const b = new Date(d.birthday);
+    const end = d.deathday ? new Date(d.deathday) : new Date();
+    const age = Math.floor((end - b) / 31557600000);
+    const bFmt = b.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' });
+    ageStr = d.deathday
+      ? `${bFmt} – ${new Date(d.deathday).toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' })} (${age})`
+      : `${bFmt} (${age} ${T('yaşında')})`;
+  }
+
+  const allMap = new Map();
+  for (const x of [...(d.cast || []), ...(d.crew || [])]) {
+    const k = `${x.media_type}:${x.tmdb_id}`;
+    if (!allMap.has(k)) allMap.set(k, x);
+    else if (x.local_key && !allMap.get(k).local_key) allMap.get(k).local_key = x.local_key;
+  }
+  const allItems = [...allMap.values()].sort((a, b) => (b.year || '0000').localeCompare(a.year || '0000') || (b.popularity - a.popularity));
+  const localItems = allItems.filter(x => x.local_key);
+  const castItems = d.cast || [];
+  const crewItems = d.crew || [];
+
+  const list = _personModalTab === 'local' ? localItems
+    : _personModalTab === 'cast' ? castItems
+    : _personModalTab === 'crew' ? crewItems
+    : allItems;
+
+  const jobMap = { Director: 'Yönetmen', Creator: 'Yaratıcı', Writer: 'Senarist', Screenplay: 'Senaryo', Story: 'Hikaye', 'Executive Producer': 'Yürütücü Yapımcı' };
+
+  const cards = list.map(x => {
+    const role = jobMap[x.role] || x.role || '';
+    const poster = x.poster_path ? `<img src="/img/tmdb/w185${esc(x.poster_path)}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="pm-no-poster">${icon('film')}</div>`;
+    const badge = x.local_key ? `<span class="pm-badge-local">${icon('play', 'fill')} ${T('Arşivde')}</span>` : '';
+    const typeTag = x.media_type === 'tv' ? T('Dizi') : T('Film');
+    return `<div class="pm-card${x.local_key ? ' in-lib' : ''}" ${x.local_key ? `data-pm-local="${esc(x.local_key)}" role="button" tabindex="0"` : ''} title="${esc(x.title)}">
+      <div class="pm-poster">${poster}${badge}${x.vote_average ? `<span class="pm-rate">★ ${x.vote_average}</span>` : ''}</div>
+      <div class="pm-ctitle">${esc(x.title)}</div>
+      <div class="pm-cmeta">${esc(x.year || '—')} · ${typeTag}</div>
+      ${role ? `<div class="pm-crole">${esc(role)}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  const bioLong = (d.biography || '').length > 340;
+  el.querySelector('.pm-body').innerHTML = `
+    <button class="pm-close" data-pm-close="1" aria-label="${T('Kapat')}">${icon('x')}</button>
+    <div class="pm-header">
+      <div class="pm-avatar">${icon('user')}${d.profile_path ? `<img src="/img/person${esc(d.profile_path)}" alt="" onload="this.classList.add('ok')" onerror="this.remove()">` : ''}</div>
+      <div class="pm-meta">
+        ${deptLabel ? `<span class="pm-dept">${esc(deptLabel)}</span>` : ''}
+        <h2>${esc(d.name)}</h2>
+        <div class="pm-facts">
+          ${ageStr ? `<span>${esc(ageStr)}</span>` : ''}
+          ${d.place_of_birth ? `<span>${esc(d.place_of_birth)}</span>` : ''}
+        </div>
+        ${d.biography ? `<p class="pm-bio">${esc(d.biography)}</p>${bioLong ? `<button type="button" class="pm-bio-btn" data-pm-bio-toggle="1">${T('Devamını oku')}</button>` : ''}` : `<p class="pm-bio pm-empty-bio">${T('Biyografi bilgisi bulunamadı.')}</p>`}
+      </div>
+    </div>
+    <div class="pm-tabs">
+      <button type="button" class="pm-tab${_personModalTab === 'all' ? ' active' : ''}" data-pm-tab="all">${T('Tümü')} <span>${allItems.length}</span></button>
+      ${localItems.length ? `<button type="button" class="pm-tab pm-tab-local${_personModalTab === 'local' ? ' active' : ''}" data-pm-tab="local">${T('Arşivde')} <span>${localItems.length}</span></button>` : ''}
+      ${castItems.length ? `<button type="button" class="pm-tab${_personModalTab === 'cast' ? ' active' : ''}" data-pm-tab="cast">${T('Oyunculuk')} <span>${castItems.length}</span></button>` : ''}
+      ${crewItems.length ? `<button type="button" class="pm-tab${_personModalTab === 'crew' ? ' active' : ''}" data-pm-tab="crew">${T('Yönetmenlik / Ekip')} <span>${crewItems.length}</span></button>` : ''}
+    </div>
+    <div class="pm-grid">${cards || `<div class="pm-empty">${T('Yapım bulunamadı.')}</div>`}</div>`;
+}
+
+document.addEventListener('click', e => {
+  const p = e.target.closest('[data-person-name], [data-person-id]');
+  if (p) {
+    e.preventDefault();
+    e.stopPropagation();
+    openPersonModal(p.dataset.personId || '', p.dataset.personName || '');
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('#person-modal.open')) { closePersonModal(); e.stopPropagation(); }
+});
