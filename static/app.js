@@ -4088,3 +4088,164 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('#person-modal.open')) { closePersonModal(); e.stopPropagation(); }
 });
+
+
+/* ================================================================ yt-dlp Clips Extension (Trending, Search, Stream, Download) */
+let _ytTrendCache = null;
+let _ytSearchResults = null;
+let _ytSearchQuery = '';
+
+async function loadYtTrending(force = false) {
+  const box = $('#yt-trending-box');
+  if (!box) return;
+  if (_ytTrendCache && !force) { renderYtCards(box, _ytTrendCache, 'trend'); return; }
+  box.innerHTML = `<div class="yt-loading"><div class="spin"></div><span>${T('Güncel klipler yükleniyor...')}</span></div>`;
+  try {
+    const r = await api.get('/api/clips/yt/trending' + (force ? '?refresh=1' : ''));
+    _ytTrendCache = r.items || [];
+    renderYtCards(box, _ytTrendCache, 'trend');
+  } catch {
+    box.innerHTML = `<div class="yt-empty">${T('Güncel klipler şu an alınamadı.')}</div>`;
+  }
+}
+
+async function runYtClipSearch(q) {
+  const box = $('#yt-search-box');
+  if (!box) return;
+  _ytSearchQuery = q.trim();
+  if (!_ytSearchQuery) { box.innerHTML = ''; _ytSearchResults = null; return; }
+  box.innerHTML = `<div class="yt-loading"><div class="spin"></div><span>${T('YouTube üzerinde aranıyor...')}</span></div>`;
+  try {
+    const r = await api.get('/api/clips/yt/search?q=' + encodeURIComponent(_ytSearchQuery));
+    _ytSearchResults = r.items || [];
+    renderYtCards(box, _ytSearchResults, 'search');
+  } catch {
+    box.innerHTML = `<div class="yt-empty">${T('Arama başarısız oldu.')}</div>`;
+  }
+}
+
+function renderYtCards(box, items, mode) {
+  if (!items || !items.length) {
+    box.innerHTML = `<div class="yt-empty">${T('Sonuç bulunamadı.')}</div>`;
+    return;
+  }
+  const listKey = mode === 'search' ? 'search' : 'trend';
+  box.innerHTML = `<div class="yt-row">${items.map((x, idx) => `
+    <div class="yt-card" data-yt-list="${listKey}" data-yt-idx="${idx}">
+      <div class="yt-thumb" data-yt-play="${listKey}:${idx}" role="button" tabindex="0">
+        <img src="${esc(x.thumb)}" alt="" loading="lazy">
+        <div class="play-glyph">${icon('play', 'fill')}</div>
+        ${x.duration ? `<span class="yt-dur">${fmtTime(x.duration)}</span>` : ''}
+      </div>
+      <div class="yt-info">
+        <b title="${esc(x.title)}">${esc(x.title)}</b>
+        <small>${esc(x.artist)}</small>
+      </div>
+      <div class="yt-actions">
+        <button type="button" class="yt-btn-play" data-yt-play="${listKey}:${idx}" title="${T('Anlık Oynat')}">${icon('play', 'fill')} ${T('İzle')}</button>
+        <button type="button" class="yt-btn-dl" data-yt-dl="${esc(x.vid)}" data-yt-artist="${esc(x.artist)}" data-yt-title="${esc(x.title)}" title="${T('Arşive İndir (SponsorBlock)')}">${icon('download')} ${T('İndir')}</button>
+      </div>
+    </div>`).join('')}</div>`;
+}
+
+function playYtQueue(items, startIdx = 0) {
+  if (!items || !items.length) return;
+  const pl = $('#player'), v = V();
+  if (!pl || !v) return;
+  const queue = items.map(x => ({
+    id: x.vid,
+    title: x.title,
+    artist: x.artist,
+    src: `/api/clips/yt/stream/${encodeURIComponent(x.vid)}`,
+  }));
+  let idx = startIdx;
+  P.open = true;
+  P.kind = 'ytclip';
+  P.id = queue[idx].id;
+  P.info = { title: queue[idx].title, sub: queue[idx].artist };
+  pl.classList.add('open');
+  document.body.classList.add('playing');
+  const titleEl = $('#p-title');
+  const subEl = $('#p-sub');
+  const playIdx = i => {
+    idx = (i + queue.length) % queue.length;
+    const cur = queue[idx];
+    P.id = cur.id;
+    P.info = { title: cur.title, sub: cur.artist };
+    if (titleEl) titleEl.textContent = cur.title;
+    if (subEl) subEl.textContent = cur.artist;
+    v.src = cur.src;
+    v.play().catch(() => {});
+  };
+  v.onended = () => playIdx(idx + 1);
+  playIdx(idx);
+}
+
+async function downloadYtClip(btn) {
+  const vid = btn.dataset.ytDl;
+  const artist = btn.dataset.ytArtist || '';
+  const title = btn.dataset.ytTitle || '';
+  if (!vid) return;
+  btn.disabled = true;
+  btn.textContent = T('İndiriliyor...');
+  try {
+    const res = await api.post('/api/clips/yt/download', { vid, artist, title });
+    if (res && res.ok) {
+      btn.textContent = T('Kuyrukta');
+      btn.classList.add('done');
+    } else {
+      btn.disabled = false;
+      btn.textContent = T('Hata');
+    }
+  } catch {
+    btn.disabled = false;
+    btn.textContent = T('Hata');
+  }
+}
+
+document.addEventListener('click', e => {
+  const playEl = e.target.closest('[data-yt-play]');
+  if (playEl) {
+    const [listKey, idxStr] = playEl.dataset.ytPlay.split(':');
+    const list = listKey === 'search' ? _ytSearchResults : _ytTrendCache;
+    playYtQueue(list || [], parseInt(idxStr) || 0);
+    return;
+  }
+  const dlBtn = e.target.closest('[data-yt-dl]');
+  if (dlBtn) { downloadYtClip(dlBtn); return; }
+  const refreshBtn = e.target.closest('[data-yt-refresh]');
+  if (refreshBtn) { loadYtTrending(true); return; }
+});
+
+// Inject YouTube Trends + Search panel at the top of #view whenever Clips tab is rendered
+const _origRenderClips = renderClips;
+renderClips = async function() {
+  await _origRenderClips.apply(this, arguments);
+  const view = $('#view');
+  if (!view || $('#yt-clips-panel')) return;
+  const panel = document.createElement('div');
+  panel.id = 'yt-clips-panel';
+  panel.className = 'yt-panel';
+  panel.innerHTML = `
+    <div class="yt-bar">
+      <form id="yt-search-form" class="yt-search-form">
+        <input type="text" id="yt-search-input" placeholder="${T('YouTube klip ara veya link yapıştır...')}" value="${esc(_ytSearchQuery)}">
+        <button type="submit" class="btn btn-play">${icon('search')} ${T('Ara')}</button>
+      </form>
+      <button type="button" class="btn btn-ghost" data-yt-refresh="1" title="${T('Trendleri Yenile')}">${icon('refresh')} ${T('Güncel Klipler')}</button>
+    </div>
+    <div id="yt-search-box"></div>
+    <div class="section">
+      <div class="section-head"><h3>${T('Güncel / Trend Müzik Klipleri')}</h3><span class="count">${T('Anlık izle veya SponsorBlock ile arşive indir')}</span></div>
+      <div id="yt-trending-box"></div>
+    </div>`;
+  const head = view.querySelector('.page-head');
+  if (head && head.nextSibling) view.insertBefore(panel, head.nextSibling);
+  else view.prepend(panel);
+  $('#yt-search-form')?.addEventListener('submit', ev => {
+    ev.preventDefault();
+    runYtClipSearch($('#yt-search-input')?.value || '');
+  });
+  if (_ytSearchResults) renderYtCards($('#yt-search-box'), _ytSearchResults, 'search');
+  loadYtTrending(false);
+};

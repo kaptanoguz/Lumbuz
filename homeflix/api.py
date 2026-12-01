@@ -1135,6 +1135,46 @@ def api_clips():
     return jsonify({'clips': clips.listing(), 'artists': artists})
 
 
+@app.route('/api/clips/yt/trending')
+def api_clips_yt_trending():
+    force = request.args.get('refresh') == '1'
+    return jsonify({'items': clips.yt_trending(force=force)})
+
+
+@app.route('/api/clips/yt/search')
+def api_clips_yt_search():
+    q = request.args.get('q', '').strip()
+    if not q:
+        return jsonify({'items': []})
+    try:
+        return jsonify({'items': clips.yt_search(q)})
+    except Exception:
+        return jsonify({'items': []})
+
+
+@app.route('/api/clips/yt/stream/<vid>')
+def api_clips_yt_stream(vid):
+    try:
+        url = clips.yt_stream_url(vid)
+    except Exception:
+        url = None
+    if not url:
+        abort(404)
+    return redirect(url, code=302)
+
+
+@app.route('/api/clips/yt/download', methods=['POST'])
+def api_clips_yt_download():
+    b = request.get_json(silent=True) or {}
+    res = clips.yt_download_async(b.get('vid', ''), b.get('artist', ''), b.get('title', ''))
+    return jsonify(res), (200 if res.get('ok') else 400)
+
+
+@app.route('/api/clips/yt/downloads')
+def api_clips_yt_downloads():
+    return jsonify({'downloads': clips.yt_downloads_status()})
+
+
 @app.route('/img/clipart/<name>')
 def img_clipart(name):
     if not re.fullmatch(r'[pb]_[0-9a-f]{16}\.jpg', name) or not os.path.exists(clipmeta.art_path(name)):

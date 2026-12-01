@@ -233,3 +233,168 @@ def _thumb_worker():
 def reset_failed():
     with session() as c:
         c.execute("UPDATE music_videos SET thumb = 0 WHERE thumb = -1")
+
+
+# ---------------------------------------------------------------- yt-dlp integration (Trending, Search, Stream, Download)
+import json as _json
+import shutil as _shutil
+
+_yt_trending_cache = {"at": 0, "items": []}
+_yt_stream_cache = {}
+_yt_downloads = {}  # vid -> {"vid": ..., "title": ..., "artist": ..., "status": "downloading|done|error", "error": ""}
+_YT_TRENDING_TTL = 7200
+_YT_STREAM_TTL = 900
+_TRENDING_PLAYLIST = "ytsearch20:türkçe yeni müzik klipleri official video" 
+
+
+def _ytdlp_bin():
+    return _shutil.which("yt-dlp") or "yt-dlp"
+
+
+def _clean_yt_entry(e):
+    vid = e.get("id") or ""
+    if not vid or len(vid) > 20:
+        return None
+    raw_title = (e.get("title") or "").strip()
+    if not raw_title or raw_title in ("[Deleted video]", "[Private video]"):
+        return None
+    uploader = (e.get("uploader") or e.get("channel") or "").replace(" - Topic", "").replace("VEVO", "").strip()
+    artist, song = parse_name(raw_title + ".mp4")
+    if not artist and uploader:
+        artist = uploader
+    thumb = e.get("thumbnail") or (f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg")
+    dur = int(e.get("duration") or 0)
+    return {
+        "vid": vid,
+        "title": song or raw_title,
+        "artist": artist or uploader or "YouTube",
+        "raw_title": raw_title,
+        "duration": dur,
+        "thumb": thumb,
+        "url": f"https://www.youtube.com/watch?v={vid}",
+    }
+
+
+def yt_trending(force=False):
+    now = time.time()
+    if not force and _yt_trending_cache["items"] and now - _yt_trending_cache["at"] < _YT_TRENDING_TTL:
+        return _yt_trending_cache["items"]
+    cmd = [
+        _ytdlp_bin(), "--flat-playlist", "--dump-single-json",
+        "--playlist-end", "30", "--no-warnings", "--ignore-errors",
+        _TRENDING_PLAYLIST,
+    ]
+    try:
+        out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=25)
+        data = _json.loads(out.decode("utf-8", errors="ignore"))
+        items = []
+        for e in (data.get("entries") or []):
+            c = _clean_yt_entry(e)
+            if c:
+                items.append(c)
+        if items:
+            _yt_trending_cache["at"] = now
+            _yt_trending_cache["items"] = items
+        return items
+    except Exception:
+        return _yt_trending_cache["items"]
+
+
+def yt_search(query):
+    q = (query or "").strip()
+    if not q:
+        return []
+    is_url = q.startswith("http://") or q.startswith("https://")
+    target = q if is_url else f"ytsearch12:{q} official music video"
+    cmd = [
+        _ytdlp_bin(), "--flat-playlist", "--dump-single-json",
+        "--playlist-end", "15", "--no-warnings", "--ignore-errors",
+        target,
+    ]
+    out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=25)
+    data = _json.loads(out.decode("utf-8", errors="ignore"))
+    if data.get("entries") is not None:
+        items = [_clean_yt_entry(e) for e in data["entries"]]
+        return [x for x in items if x]
+    c = _clean_yt_entry(data)
+    return [c] if c else []
+
+
+def yt_stream_url(vid):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{6,20}", vid or ""):
+        return None
+    now = time.time()
+    hit = _yt_stream_cache.get(vid)
+    if hit and now - hit[0] < _YT_STREAM_TTL:
+        return hit[1]
+    cmd = [
+        _ytdlp_bin(),
+        "-f", "best[ext=mp4][height<=1080]/best[height<=1080]/best",
+        "-g", "--no-playlist", "--no-warnings",
+        f"https://www.youtube.com/watch?v={vid}",
+    ]
+    out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=20)
+    url = out.decode("utf-8", errors="ignore").strip().splitlines()[0]
+    if url:
+        _yt_stream_cache[vid] = (now, url)
+    return url
+
+
+def _clip_target_dir():
+    dirs = library_dirs("clips")
+    if dirs:
+        for d in dirs:
+            if os.path.isdir(d) and os.access(d, os.W_OK):
+                return d
+    return None
+
+
+def _safe_filename(s):
+    return re.sub(r'[\\/:*?"<>|]+', "", (s or "")).strip()
+
+
+def yt_download_async(vid, artist="", title=""):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{6,20}", vid or ""):
+        return {"ok": False, "error": "Geçersiz video ID"}
+    target_dir = _clip_target_dir()
+    if not target_dir:
+        return {"ok": False, "error": "Yazılabilir klip klasörü bulunamadı"}
+    if vid in _yt_downloads and _yt_downloads[vid]["status"] == "downloading":
+        return {"ok": True, "status": "downloading"}
+
+    clean_artist = _safe_filename(artist)
+    clean_title = _safe_filename(title)
+    if clean_artist and clean_title:
+        out_tmpl = os.path.join(target_dir, f"{clean_artist} - {clean_title}.%(ext)s")
+    else:
+        out_tmpl = os.path.join(target_dir, "%(uploader)s - %(title)s.%(ext)s")
+
+    _yt_downloads[vid] = {"vid": vid, "artist": clean_artist, "title": clean_title, "status": "downloading", "error": ""}
+
+    def _run():
+        cmd = [
+            _ytdlp_bin(),
+            "-f", "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4][height<=1080]/best",
+            "--merge-output-format", "mp4",
+            "--sponsorblock-remove", "sponsor,intro,outro,selfpromo,music_offtopic",
+            "--no-playlist", "--no-warnings",
+            "-o", out_tmpl,
+            f"https://www.youtube.com/watch?v={vid}",
+        ]
+        try:
+            subprocess.check_call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300)
+            _yt_downloads[vid]["status"] = "done"
+            try:
+                scan()
+            except Exception:
+                pass
+        except Exception as ex:
+            _yt_downloads[vid]["status"] = "error"
+            _yt_downloads[vid]["error"] = str(ex)[:120]
+
+    threading.Thread(target=_run, daemon=True).start()
+    return {"ok": True, "status": "downloading"}
+
+
+def yt_downloads_status():
+    return list(_yt_downloads.values())
