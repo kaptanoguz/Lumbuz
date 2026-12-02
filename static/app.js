@@ -2716,9 +2716,11 @@ function renderOnlineDetail(it, data) {
     <div class="d-body">
       <div class="d-grid"><div>${data?.tagline ? `<p class="pp-tagline" style="margin:14px 0 0">${esc(data.tagline)}</p>` : ''}<p class="plot">${esc(it.p || T('Bu içerik için açıklama bulunamadı.'))}</p>${resumeNote}</div><div class="facts">${facts.join('')}</div></div>
       ${it.kind === 'os' ? `<div class="section" id="episodes"><div class="section-head"><h3>${T('Bölümler')}</h3></div><div class="eps">${data ? '<div class="spin" style="margin:20px auto"></div>' : ''}</div></div>` : ''}
+      <div id="detail-credits"></div>
       ${rec.length ? `<div class="section"><div class="section-head"><h3>${T('Benzer İçerikler')}</h3></div><div class="grid">${rec.map(x => posterCard(x, { caption: true })).join('')}</div></div>` : ''}
     </div>`;
   fillProviders(data?.prov, detailKey);
+  fillDetailCredits(data?.credits, it.key, it.kind === 'os' ? 's' : 'm');
   if (it.kind === 'os') fillFollow({ key: '', tm });
 }
 
@@ -3833,6 +3835,7 @@ document.addEventListener('keydown', e => {
   if (P.open) return playerKeys(e);
   if (OP.open || LV.open) return;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
+  if (e.key === 'Escape' && $('#person-modal.open')) { e.preventDefault(); return closePersonModal(); }
   if (e.key === 'Escape' && stack.length) { e.preventDefault(); return back(); }
   if (typing) return;
   if (e.key === '/' || (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); return openSearch(); }
@@ -3903,6 +3906,7 @@ function fillDetailCredits(cr, key, kind) {
 
 let _personModalData = null;
 let _personModalTab = 'all';
+let _personModalSort = 'popular';
 
 function ensurePersonModal() {
   let el = $('#person-modal');
@@ -3913,21 +3917,31 @@ function ensurePersonModal() {
     el.innerHTML = `<div class="pm-sheet" role="dialog" aria-modal="true"><div class="pm-body"></div></div>`;
     document.body.appendChild(el);
     el.addEventListener('click', e => {
-      if (e.target === el || e.target.closest('[data-pm-close]')) closePersonModal();
+      if (e.target === el || e.target.closest('[data-pm-close]')) { closePersonModal(); return; }
       const tab = e.target.closest('[data-pm-tab]');
       if (tab) { _personModalTab = tab.dataset.pmTab; renderPersonModal(); return; }
+      const sortBtn = e.target.closest('[data-pm-sort]');
+      if (sortBtn) { _personModalSort = sortBtn.dataset.pmSort; renderPersonModal(); return; }
       const bioBtn = e.target.closest('[data-pm-bio-toggle]');
       if (bioBtn) {
         const p = el.querySelector('.pm-bio');
         if (p) { p.classList.toggle('expanded'); bioBtn.textContent = p.classList.contains('expanded') ? T('Daha az') : T('Devamını oku'); }
         return;
       }
-      const item = e.target.closest('[data-pm-local]');
-      if (item && item.dataset.pmLocal) {
-        const lk = item.dataset.pmLocal;
-        closePersonModal();
-        if (P && P.open && typeof closePlayer === 'function') closePlayer();
-        if (typeof openDetail === 'function') openDetail(lk);
+      const item = e.target.closest('[data-pm-local], [data-pm-open]');
+      if (item) {
+        const targetKey = item.dataset.pmLocal || item.dataset.pmOpen;
+        if (targetKey) {
+          closePersonModal();
+          if (typeof P !== 'undefined' && P && P.open && typeof closePlayer === 'function') closePlayer();
+          if (typeof openDetail === 'function') openDetail(targetKey);
+        }
+      }
+    });
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        const card = document.activeElement?.closest('.pm-card.clickable');
+        if (card) { e.preventDefault(); card.click(); }
       }
     });
   }
@@ -3944,6 +3958,7 @@ async function openPersonModal(id, name) {
   el.classList.add('open');
   _personModalData = null;
   _personModalTab = 'all';
+  _personModalSort = 'popular';
   el.querySelector('.pm-body').innerHTML = `<button class="pm-close" data-pm-close="1" aria-label="${T('Kapat')}">${icon('x')}</button>
     <div class="pm-loading"><div class="spin"></div><p>${esc(name || '')}</p></div>`;
   const qs = new URLSearchParams();
@@ -3981,13 +3996,35 @@ function renderPersonModal() {
   const allMap = new Map();
   for (const x of [...(d.cast || []), ...(d.crew || [])]) {
     const k = `${x.media_type}:${x.tmdb_id}`;
-    if (!allMap.has(k)) allMap.set(k, x);
-    else if (x.local_key && !allMap.get(k).local_key) allMap.get(k).local_key = x.local_key;
+    if (!allMap.has(k)) allMap.set(k, { ...x });
+    else {
+      const cur = allMap.get(k);
+      if (x.local_key && !cur.local_key) cur.local_key = x.local_key;
+      if (x.poster_path && !cur.poster_path) cur.poster_path = x.poster_path;
+      if (x.overview && !cur.overview) cur.overview = x.overview;
+    }
   }
-  const allItems = [...allMap.values()].sort((a, b) => (b.year || '0000').localeCompare(a.year || '0000') || (b.popularity - a.popularity));
+  const nowYear = String(new Date().getFullYear());
+  const isReleased = x => Boolean(x.year && x.year <= nowYear);
+  const isSelf = x => /^(self|himself|herself|archive footage)\b/i.test((x.role || '').trim());
+  const popScore = x => (x.popularity || 0) + Math.min(x.vote_count || 0, 15000) / 40;
+  const sortFn = _personModalSort === 'newest'
+    ? (a, b) => (b.year || '0000').localeCompare(a.year || '0000') || ((b.popularity || 0) - (a.popularity || 0))
+    : _personModalSort === 'rating'
+      ? (a, b) => {
+          const sa = (a.vote_count || 0) >= 20 ? (a.vote_average || 0) : (a.vote_average || 0) * 0.5;
+          const sb = (b.vote_count || 0) >= 20 ? (b.vote_average || 0) : (b.vote_average || 0) * 0.5;
+          return sb - sa || ((b.vote_count || 0) - (a.vote_count || 0)) || ((b.popularity || 0) - (a.popularity || 0));
+        }
+      : (a, b) => ((b.poster_path ? 1 : 0) - (a.poster_path ? 1 : 0))
+          || ((isReleased(b) ? 1 : 0) - (isReleased(a) ? 1 : 0))
+          || ((isSelf(a) ? 1 : 0) - (isSelf(b) ? 1 : 0))
+          || (popScore(b) - popScore(a));
+
+  const allItems = [...allMap.values()].sort(sortFn);
   const localItems = allItems.filter(x => x.local_key);
-  const castItems = d.cast || [];
-  const crewItems = d.crew || [];
+  const castItems = [...(d.cast || [])].sort(sortFn);
+  const crewItems = [...(d.crew || [])].sort(sortFn);
 
   const list = _personModalTab === 'local' ? localItems
     : _personModalTab === 'cast' ? castItems
@@ -3998,11 +4035,21 @@ function renderPersonModal() {
 
   const cards = list.map(x => {
     const role = jobMap[x.role] || x.role || '';
-    const poster = x.poster_path ? `<img src="/img/tmdb/w185${esc(x.poster_path)}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="pm-no-poster">${icon('film')}</div>`;
-    const badge = x.local_key ? `<span class="pm-badge-local">${icon('play', 'fill')} ${T('Arşivde')}</span>` : '';
+    const poster = x.poster_path ? `<img src="/img/tmdb/w342${esc(x.poster_path)}" alt="" loading="lazy" decoding="async" onload="this.classList.add('ok')" onerror="this.remove()">` : '';
+    const onlineKey = x.tmdb_id ? `${x.media_type === 'tv' ? 'os' : 'om'}:${x.tmdb_id}` : '';
+    const badge = x.local_key
+      ? `<span class="pm-badge-local">${icon('play', 'fill')} ${T('Arşivde')}</span>`
+      : onlineKey ? `<span class="pm-badge-online">Online</span>` : '';
     const typeTag = x.media_type === 'tv' ? T('Dizi') : T('Film');
-    return `<div class="pm-card${x.local_key ? ' in-lib' : ''}" ${x.local_key ? `data-pm-local="${esc(x.local_key)}" role="button" tabindex="0"` : ''} title="${esc(x.title)}">
-      <div class="pm-poster">${poster}${badge}${x.vote_average ? `<span class="pm-rate">★ ${x.vote_average}</span>` : ''}</div>
+    const actionAttr = x.local_key
+      ? `data-pm-local="${esc(x.local_key)}" role="button" tabindex="0"`
+      : onlineKey ? `data-pm-open="${esc(onlineKey)}" role="button" tabindex="0"` : '';
+    const clickable = Boolean(actionAttr);
+    const rate = x.vote_average ? Number(x.vote_average).toFixed(1) : '';
+    const ov = (x.overview || '').trim();
+    const cardTitle = `${x.title}${x.year ? ` (${x.year})` : ''}${ov ? ` — ${ov.slice(0, 140)}${ov.length > 140 ? '…' : ''}` : ''}`;
+    return `<div class="pm-card${clickable ? ' clickable' : ''}${x.local_key ? ' in-lib' : ''}" ${actionAttr} title="${esc(cardTitle)}">
+      <div class="pm-poster"><div class="pm-no-poster">${icon('film')}</div>${poster}${badge}${rate ? `<span class="pm-rate">★ ${rate}</span>` : ''}</div>
       <div class="pm-ctitle">${esc(x.title)}</div>
       <div class="pm-cmeta">${esc(x.year || '—')} · ${typeTag}</div>
       ${role ? `<div class="pm-crole">${esc(role)}</div>` : ''}
@@ -4029,6 +4076,11 @@ function renderPersonModal() {
       ${localItems.length ? `<button type="button" class="pm-tab pm-tab-local${_personModalTab === 'local' ? ' active' : ''}" data-pm-tab="local">${T('Arşivde')} <span>${localItems.length}</span></button>` : ''}
       ${castItems.length ? `<button type="button" class="pm-tab${_personModalTab === 'cast' ? ' active' : ''}" data-pm-tab="cast">${T('Oyunculuk')} <span>${castItems.length}</span></button>` : ''}
       ${crewItems.length ? `<button type="button" class="pm-tab${_personModalTab === 'crew' ? ' active' : ''}" data-pm-tab="crew">${T('Yönetmenlik / Ekip')} <span>${crewItems.length}</span></button>` : ''}
+      <div class="pm-sort" role="group" aria-label="${T('Sıralama')}">
+        <button type="button" class="pm-sort-btn${_personModalSort === 'popular' ? ' active' : ''}" data-pm-sort="popular">${T('Popüler')}</button>
+        <button type="button" class="pm-sort-btn${_personModalSort === 'newest' ? ' active' : ''}" data-pm-sort="newest">${T('En Yeni')}</button>
+        <button type="button" class="pm-sort-btn${_personModalSort === 'rating' ? ' active' : ''}" data-pm-sort="rating">${T('Puan')}</button>
+      </div>
     </div>
     <div class="pm-grid">${cards || `<div class="pm-empty">${T('Yapım bulunamadı.')}</div>`}</div>`;
 }

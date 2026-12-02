@@ -354,24 +354,44 @@ def search(q, lang='tr'):
 
 
 def title(kind, tmdb_id, lang='tr'):
-    """Details for the online detail page: TMDb info, seasons for series and recommendations."""
+    """Details for the online detail page: TMDb info, credits, seasons for series and recommendations."""
     path = f"/{'movie' if kind == 'm' else 'tv'}/{tmdb_id}"
 
     def fetch():
-        d = metadata.tmdb(path, quick=True, append_to_response='recommendations,watch/providers',
-                       language=tm_lang(lang))
+        d = metadata.tmdb(path, quick=True, append_to_response='recommendations,watch/providers,credits',
+                          language=tm_lang(lang))
         if not d:
             return None
         out = item(d, kind, lang)
         out['tagline'] = d.get('tagline') or ''
+        if lang != 'en' and not out.get('p'):
+            try:
+                d_en = metadata.tmdb(path, quick=True, language=metadata.EN_LANG)
+                if d_en:
+                    if d_en.get('overview'):
+                        out['p'] = d_en['overview']
+                    if not out['tagline'] and d_en.get('tagline'):
+                        out['tagline'] = d_en['tagline']
+            except metadata.NetworkError:
+                pass
         out['prov'] = metadata.providers(d)
+        cr = d.get('credits') or {}
         if kind == 'm':
+            dirs = [p['name'] for p in cr.get('crew') or [] if p.get('job') == 'Director' and p.get('name')]
             out['rt'] = d.get('runtime') or 0
             out['date'] = d.get('release_date') or ''
         else:
+            dirs = [p['name'] for p in d.get('created_by') or [] if p.get('name')]
+            if not dirs:
+                dirs = [p['name'] for p in cr.get('crew') or []
+                        if p.get('job') in ('Director', 'Executive Producer') and p.get('name')]
             out['date'] = d.get('first_air_date') or ''
             out['seasons'] = [[s['season_number'], s.get('episode_count') or 0] for s in d.get('seasons') or []
                               if s.get('season_number') and s.get('episode_count')]
+        cast = [{'id': p.get('id'), 'n': p.get('name') or '', 'c': p.get('character') or '',
+                 'p': p.get('profile_path') or ''}
+                for p in (cr.get('cast') or [])[:16] if p.get('name')]
+        out['credits'] = {'directors': list(dict.fromkeys(dirs))[:4], 'cast': cast}
         out['rec'] = [item(r, kind, lang) for r in (d.get('recommendations') or {}).get('results') or []
                       if wanted(r)][:18]
         return out

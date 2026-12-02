@@ -15,6 +15,8 @@ from .names import (EXTRA_BASE, VTS_RE, clean_display_title, clean_series_name, 
 
 NON_POSTER_WORDS = ('backdrop', 'fanart', 'landscape', 'banner', 'thumb', 'logo', 'clearart', 'disc', 'background')
 scan_lock = threading.Lock()
+_scan_pending = False
+_scan_pending_lock = threading.Lock()
 settings_ref = {}
 emby_lock = threading.Lock()
 
@@ -55,19 +57,30 @@ def is_movie_file(name, full_path=None):
 # ---------------------------------------------------------------- scanning
 
 def scan_library(settings):
+    global _scan_pending
     if not scan_lock.acquire(blocking=False):
+        with _scan_pending_lock:
+            _scan_pending = True
         return
-    state.set_task('scan', 'Kütüphane taranıyor')
     try:
-        _scan(settings)
-    except Exception as e:
-        print(f"Tarama hatası: {e}")
+        while True:
+            with _scan_pending_lock:
+                _scan_pending = False
+            state.set_task('scan', 'Kütüphane taranıyor')
+            try:
+                _scan(settings)
+            except Exception as e:
+                print(f"Tarama hatası: {e}")
+            finally:
+                state.clear_task('scan')
+            sync_emby(settings)
+            clips.scan(settings)
+            state.wake_enricher()
+            with _scan_pending_lock:
+                if not _scan_pending:
+                    break
     finally:
-        state.clear_task('scan')
         scan_lock.release()
-    sync_emby(settings)
-    clips.scan(settings)
-    state.wake_enricher()
 
 
 def _file_info(path):

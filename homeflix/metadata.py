@@ -745,6 +745,8 @@ def start():
 
 _person_cache = {}
 _PERSON_CACHE_TTL = 86400
+_PERSON_SKIP_GENRES = {10763, 10764, 10767}
+_PERSON_SELF_RE = re.compile(r'^(self|himself|herself|archive footage)\b', re.I)
 
 def person_details(person_id=None, name=None):
     """Fetch person biography, metadata, and combined filmography from TMDb (with in-memory TTL cache)."""
@@ -785,9 +787,28 @@ def person_details(person_id=None, name=None):
         if d_en:
             bio = (d_en.get("biography") or "").strip()
 
+    def _credit_entry(item, title, date, role, dept):
+        return {
+            "tmdb_id": item.get("id"),
+            "media_type": item.get("media_type"),
+            "title": title,
+            "original_title": item.get("original_title") or item.get("original_name") or "",
+            "year": date[:4] if len(date) >= 4 else "",
+            "date": date,
+            "poster_path": item.get("poster_path") or "",
+            "overview": (item.get("overview") or "").strip(),
+            "genre_ids": item.get("genre_ids") or [],
+            "vote_average": round(float(item.get("vote_average") or 0), 1),
+            "vote_count": int(item.get("vote_count") or 0),
+            "popularity": float(item.get("popularity") or 0),
+            "role": role,
+            "dept": dept,
+        }
+
     credits_data = d.get("combined_credits") or {}
     seen_cast = set()
-    cast_list = []
+    cast_all = []
+    cast_filtered = []
     for item in credits_data.get("cast") or []:
         mt = item.get("media_type")
         if mt not in ("movie", "tv"):
@@ -800,18 +821,15 @@ def person_details(person_id=None, name=None):
         if not title:
             continue
         date = item.get("release_date") or item.get("first_air_date") or ""
-        cast_list.append({
-            "tmdb_id": tid,
-            "media_type": mt,
-            "title": title,
-            "year": date[:4] if len(date) >= 4 else "",
-            "date": date,
-            "poster_path": item.get("poster_path") or "",
-            "vote_average": round(float(item.get("vote_average") or 0), 1),
-            "popularity": float(item.get("popularity") or 0),
-            "role": item.get("character") or "",
-            "dept": "cast",
-        })
+        entry = _credit_entry(item, title, date, item.get("character") or "", "cast")
+        cast_all.append(entry)
+        skip_genre = bool(_PERSON_SKIP_GENRES & set(entry["genre_ids"]))
+        self_tv = mt == "tv" and bool(_PERSON_SELF_RE.match(entry["role"].strip()))
+        if not skip_genre and not self_tv:
+            cast_filtered.append(entry)
+
+    dept_kind = d.get("known_for_department") or ""
+    cast_list = cast_filtered if (dept_kind in ("Acting", "Directing", "Writing", "") and cast_filtered) else cast_all
 
     seen_crew = set()
     crew_list = []
@@ -831,21 +849,15 @@ def person_details(person_id=None, name=None):
         if not title:
             continue
         date = item.get("release_date") or item.get("first_air_date") or ""
-        crew_list.append({
-            "tmdb_id": tid,
-            "media_type": mt,
-            "title": title,
-            "year": date[:4] if len(date) >= 4 else "",
-            "date": date,
-            "poster_path": item.get("poster_path") or "",
-            "vote_average": round(float(item.get("vote_average") or 0), 1),
-            "popularity": float(item.get("popularity") or 0),
-            "role": job,
-            "dept": "crew",
-        })
+        crew_list.append(_credit_entry(item, title, date, job, "crew"))
 
-    cast_list.sort(key=lambda x: (x["year"] or "0000", x["popularity"]), reverse=True)
-    crew_list.sort(key=lambda x: (x["year"] or "0000", x["popularity"]), reverse=True)
+    sort_key = lambda x: (
+        not bool(_PERSON_SELF_RE.match((x["role"] or "").strip())),
+        bool(x["poster_path"]),
+        x["popularity"] + min(x["vote_count"], 15000) / 40.0,
+    )
+    cast_list.sort(key=sort_key, reverse=True)
+    crew_list.sort(key=sort_key, reverse=True)
 
     out = {
         "id": d.get("id"),
@@ -856,8 +868,8 @@ def person_details(person_id=None, name=None):
         "place_of_birth": d.get("place_of_birth") or "",
         "known_for_department": d.get("known_for_department") or "",
         "profile_path": d.get("profile_path") or "",
-        "cast": cast_list[:80],
-        "crew": crew_list[:60],
+        "cast": cast_list[:120],
+        "crew": crew_list[:80],
     }
     _person_cache[pid_key] = (now, out)
     _person_cache[cache_key] = (now, out)
