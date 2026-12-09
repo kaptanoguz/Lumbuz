@@ -3048,7 +3048,6 @@ async function renderLive() {
   }
   const all = LV.data.channels;
   const items = liveFilter(LV.cat, LV.q);
-  const recent = !LV.cat && !LV.q ? liveRecent().slice(0, 6) : [];
   const count = c => all.filter(x => x.cat === c).length;
   view.innerHTML = head(`<span class="lv-dot"></span>${T('{n} kanal', { n: all.length })}`) + liveSourceBar() + `
     <div class="lv-tools">
@@ -3056,7 +3055,6 @@ async function renderLive() {
         .map(c => `<button class="chip${LV.cat === c.id ? ' on' : ''}" data-lcat="${c.id}">${esc(tx(c.n))}<span class="n">${count(c.id)}</span></button>`).join('')}</div>
       <label class="o-search-box">${icon('search')}<input id="live-q" type="search" placeholder="${T('Kanal ara…')}" autocomplete="off" spellcheck="false" value="${esc(LV.q)}"></label>
     </div>
-    ${recent.length ? `<h2 class="lv-sec">${T('Son İzlediklerin')}</h2><div class="lv-grid recent">${recent.map(liveCard).join('')}</div><h2 class="lv-sec">${T('Tüm Kanallar')}</h2>` : ''}
     <div class="lv-grid" id="lv-grid">${items.map(liveCard).join('') || emptyState('Kanal bulunamadı', 'Başka bir kategori ya da arama deneyin.', 'live')}</div>`;
   const inp = $('#live-q');
   inp.addEventListener('input', () => {
@@ -3167,7 +3165,6 @@ async function renderIptv(src) {
     return;
   }
   const groups = LV.ipGroups[sid];
-  const recent = !LV.ipg && !LV.ipq ? store.get(`iptv_recent_${sid}`, []).slice(0, 6).map(it => ipCh(sid, it)) : [];
   view.innerHTML = head + liveSourceBar() + `
     <div class="ip-bar">${iptvInfo(src)}
       <button class="btn btn-ghost btn-sm" data-action="iptv-refresh">${icon('refresh')}${T('Yenile')}</button>
@@ -3178,7 +3175,6 @@ async function renderIptv(src) {
         .map(g => `<button class="chip${LV.ipg === 'g:' + g.n ? ' on' : ''}" data-ipg="g:${esc(g.n)}">${esc(g.n || T('Diğer'))}<span class="n">${g.c}</span></button>`).join('')}</div>` : ''}
       <label class="o-search-box">${icon('search')}<input id="live-q" type="search" placeholder="${T('Kanal ara…')}" autocomplete="off" spellcheck="false" value="${esc(LV.ipq)}"></label>
     </div>
-    ${recent.length ? `<h2 class="lv-sec">${T('Son İzlediklerin')}</h2><div class="lv-grid recent">${recent.map(liveCard).join('')}</div><h2 class="lv-sec">${T('Tüm Kanallar')}</h2>` : ''}
     <div class="lv-grid" id="lv-grid"></div><div class="ip-more" id="ip-more"></div>`;
   $('#lv-chips .chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   const inp = $('#live-q');
