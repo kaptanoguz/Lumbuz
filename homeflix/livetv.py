@@ -22,33 +22,37 @@ CATEGORIES = [('ulusal', 'Ulusal'), ('haber', 'Haber'), ('spor', 'Spor'), ('belg
 # extra flags. 'tr' marks channels that only open from inside Turkey. 'yt' streams are YouTube channel ids played
 # in YouTube's own embed (the channel's official 24/7 live stream, or its own uploads where it has none).
 CHANNELS = [
-    ('TRT1.tr', 'TRT 1', 'ulusal', '1440p', ['https://tv-trt1.medya.trt.com.tr/master.m3u8']),
+    ('TRT1.tr', 'TRT 1', 'ulusal', '1440p', ['https://tv-trt1.medya.trt.com.tr/master.m3u8'], 'tr'),
     ('KanalD.tr', 'Kanal D', 'ulusal', '1080p', ['https://demiroren.daioncdn.net/kanald/kanald.m3u8?app=kanald_web&ce=3']),
     ('ATV.tr', 'ATV', 'ulusal', '1080p', ['https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/atv/atv.m3u8',
                                       'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/atv/atv_720p.m3u8']),
     ('StarTV.tr', 'Star TV', 'ulusal', '720p', ['https://dogus.daioncdn.net/startv/startv_720p.m3u8?app=a20ac41e-bdc3-4aa1-934d-26b484480ac9&ce=3']),
     ('TV8.tr', 'TV8', 'ulusal', '1080p', ['https://tv8.daioncdn.net/tv8/tv8.m3u8?app=7ddc255a-ef47-4e81-ab14-c0e5f2949788&ce=3',
-                                         'https://tv8-live.daioncdn.net/tv8/tv8.m3u8']),
+                                         'https://tv8-live.daioncdn.net/tv8/tv8.m3u8'], 'tr'),
     ('NOWTV.tr', 'NOW', 'ulusal', '720p', ['https://uycyyuuzyh.turknet.ercdn.net/nphindgytw/nowtv/nowtv.m3u8',
-                                       'https://uycyyuuzyh.turknet.ercdn.net/nphindgytw/nowtv/nowtv_720p.m3u8']),
+                                       'https://uycyyuuzyh.turknet.ercdn.net/nphindgytw/nowtv/nowtv_720p.m3u8'], 'tr'),
     ('Kanal7.tr', 'Kanal 7', 'ulusal', '1080p', ['https://kanal7-live.daioncdn.net/kanal7/kanal7.m3u8']),
     ('A2TV.tr', 'a2', 'ulusal', '1080p', ['https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/a2tv/a2tv.m3u8']),
     ('TRTTurk.tr', 'TRT Türk', 'ulusal', '720p', ['https://tv-trtturk.medya.trt.com.tr/master.m3u8']),
     ('TRT2.tr', 'TRT 2', 'ulusal', '1440p', ['https://tv-trt2.medya.trt.com.tr/master.m3u8'], 'tr'),
-    ('ShowTV.tr', 'Show TV', 'ulusal', '1080p', ['https://ciner.daioncdn.net/showtv/showtv.m3u8?app=4bc856ef-4c68-4a94-bc87-37dfaaa66558']),
-    ('TLC.tr', 'TLC', 'belgesel', '720p', ['https://dogus.daioncdn.net/tlc/tlc.m3u8?app=1aca0aa1-06e3-41ff-a8e5-38d7df475469']),
-    ('TV85.tr', 'TV8,5', 'ulusal', '1080p', ['https://tv8.daioncdn.net/tv8bucuk/tv8bucuk.m3u8?app=tv8bucuk_web&ce=3']),
+    ('ShowTV.tr', 'Show TV', 'ulusal', '1080p', ['https://rmtftbjlne.turknet.ercdn.net/bpeytmnqyp/showtv/showtv_1080p.m3u8',
+                                              'https://rmtftbjlne.turknet.ercdn.net/bpeytmnqyp/showtv/showtv.m3u8',
+                                              'https://ciner.daioncdn.net/showtv/showtv.m3u8?app=4bc856ef-4c68-4a94-bc87-37dfaaa66558']),
+    ('TLC.tr', 'TLC', 'belgesel', '720p', ['https://dogus.daioncdn.net/tlc/tlc.m3u8?app=1aca0aa1-06e3-41ff-a8e5-38d7df475469'], 'tr'),
+    ('TV85.tr', 'TV8,5', 'ulusal', '1080p', ['https://tv8.daioncdn.net/tv8bucuk/tv8bucuk.m3u8?app=tv8bucuk_web&ce=3'], 'tr'),
     ('TV4.tr', 'TV4', 'ulusal', '1080p', ['https://turkmedya-live.ercdn.net/tv4/tv4.m3u8']),
     ('BiKanal.tr', 'Bi Kanal', 'ulusal', '1080p', ['https://bikanal-live.ercdn.net/bikanal/bikanal.m3u8']),
     ('360.tr', '360', 'ulusal', '1080p', ['https://turkmedya-live.ercdn.net/tv360/tv360.m3u8']),
+    ('KozaTV.tr', 'Koza TV', 'ulusal', 'HD', ['yt:UC4Ohyy56H4EZAy0Pagsv3iA#Upe7kEomEO0']),
     ('TRTGenc.tr', 'TRT Genç', 'ulusal', '1440p', ['https://tv-trtgenc.medya.trt.com.tr/master.m3u8'], 'tr'),
-    ('DMAX.tr', 'DMAX', 'belgesel', '720p', ['https://dogus.daioncdn.net/dmax/dmax.m3u8?app=5a02c599-d17e-4982-9b04-090934d51af7']),
+    ('DMAX.tr', 'DMAX', 'belgesel', '720p', ['https://dogus.daioncdn.net/dmax/dmax.m3u8?app=5a02c599-d17e-4982-9b04-090934d51af7'], 'tr'),
 
     ('TRTHaber.tr', 'TRT Haber', 'haber', '720p', ['https://tv-trthaber.medya.trt.com.tr/master.m3u8']),
     ('NTV.tr', 'NTV', 'haber', 'HD', ['https://dogus.daioncdn.net/ntv/ntv.m3u8?app=ntv_web']),
     ('AHaber.tr', 'A Haber', 'haber', '1080p', ['https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/ahaber/ahaber.m3u8']),
     ('HalkTV.tr', 'Halk TV', 'haber', '1080p', ['https://halktv-live.daioncdn.net/halktv/halktv.m3u8']),
-    ('Tele1.tr', 'Tele 1', 'haber', '1080p', ['https://tele1-live.ercdn.net/tele1/tele1.m3u8']),
+    ('Tele1.tr', 'Tele 1', 'haber', '1080p', ['https://tele1-live.ercdn.net/tele1/tele1.m3u8',
+                                              'yt:UCoHnRpOS5rL62jTmSDO5Npw']),
     ('HaberturkTV.tr', 'Habertürk', 'haber', '1080p', ['https://ciner.daioncdn.net/haberturktv/haberturktv.m3u8?app=c98ab0b0-50cc-495b-bb37-778e91f5ff5b&ce=3']),
     ('HaberGlobal.tr', 'Haber Global', 'haber', 'HD', ['yt:UCtc-a9ZUIg0_5HpsPxEO7Qg#EqoCJ8BPxtE']),
     ('24TV.tr', 'TV24', 'haber', '1080p', ['https://turkmedya-live.ercdn.net/tv24/tv24.m3u8']),
@@ -57,7 +61,7 @@ CHANNELS = [
     ('TBMMTV.tr', 'TBMM TV', 'haber', '720p', ['https://meclistv-live.ercdn.net/meclistv/meclistv.m3u8']),
 
     ('TRTSpor.tr', 'TRT Spor', 'spor', 'HD', ['https://trt.daioncdn.net/trtspor/master.m3u8?app=web',
-                                              'https://tv-trtspor1.medya.trt.com.tr/master.m3u8']),
+                                              'https://tv-trtspor1.medya.trt.com.tr/master.m3u8'], 'tr'),
     ('TRTSporYildiz.tr', 'TRT Spor Yıldız', 'spor', '1440p', ['https://trt.daioncdn.net/trtspor-yildiz/master.m3u8?app=web&platform=trtspor'], 'tr'),
     ('ASpor.tr', 'A Spor', 'spor', '1080p', ['https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8']),
     ('HTSporTV.tr', 'HT Spor', 'spor', '1080p', ['https://ciner.daioncdn.net/ht-spor/ht-spor.m3u8?app=web']),
@@ -70,7 +74,7 @@ CHANNELS = [
     ('UFC.us', 'UFC', 'spor', 'HD', ['yt:UCvgfXK4nTYKudb0rFR6noLA']),
 
     ('TRTBelgesel.tr', 'TRT Belgesel', 'belgesel', '720p', ['https://tv-trtbelgesel-dai.medya.trt.com.tr/master.m3u8',
-                                                            'https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8']),
+                                                            'https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8'], 'tr'),
     ('NASATV.us', 'NASA TV', 'belgesel', 'HD', ['yt:UCLA_DiR1FfKNvjuUpBHmylQ']),
     ('DWDocumentary.de', 'DW Documentary', 'belgesel', 'HD', ['yt:UCW39zufHfsuGgpLviKh297Q#uploads']),
     ('FreeDocumentary.de', 'Free Documentary', 'belgesel', 'HD', ['yt:UCijcd0GR0fkxCAZwkiuWqtQ#uploads']),
@@ -159,9 +163,19 @@ LOGO_DIR = os.path.join(IMAGES_DIR, 'live')
 LOGO_MAX_AGE = 7 * 86400
 LOGO_EXT = ('png', 'svg', 'jpg', 'webp')
 os.makedirs(LOGO_DIR, exist_ok=True)
+LIVETV_PROXY = os.environ.get('LUMBUZ_LIVETV_PROXY', '').strip()
 
 _http = requests.Session()
 _http.headers['User-Agent'] = USER_AGENT
+
+
+def _proxies_for(url):
+    if not LIVETV_PROXY or not url or url.startswith('yt:'):
+        return None
+    h = urlsplit(url).hostname or ''
+    if any(d in h for d in ('medya.trt.com.tr', 'daioncdn.net', 'ercdn.net')):
+        return {'http': LIVETV_PROXY, 'https': LIVETV_PROXY}
+    return None
 _lock = threading.Lock()
 # id -> {'ok': True/False/None, 'fails': n, 'url': working URL, 'cors': True/False/None, 'at': time}
 _status = {}
@@ -237,7 +251,7 @@ def working_url(cid):
 
 def _read(url, headers=None, limit=262144):
     """(status, text, response headers, final URL) of a playlist or page; reads at most `limit` bytes."""
-    r = _http.get(url, timeout=CHECK_TIMEOUT, headers=headers or {}, stream=True)
+    r = _http.get(url, timeout=CHECK_TIMEOUT, headers=headers or {}, proxies=_proxies_for(url), stream=True)
     try:
         body = r.raw.read(limit, decode_content=True).decode('utf-8', 'replace')
     finally:
@@ -245,9 +259,24 @@ def _read(url, headers=None, limit=262144):
     return r.status_code, body, r.headers, r.url
 
 
+def _check_segment(seg_url):
+    """Verify the first media segment is actually readable (catches 401/403/503/geoblock)."""
+    if not seg_url or 'geoblock' in seg_url.lower():
+        return False
+    try:
+        r = _http.get(seg_url, timeout=8, proxies=_proxies_for(seg_url), stream=True)
+        try:
+            ok = r.status_code == 200 and len(r.raw.read(1024)) > 0
+        finally:
+            r.close()
+        return ok
+    except (requests.RequestException, OSError):
+        return False
+
+
 def _check_url(url):
-    """(on air, CORS allowed) for one stream. Downloads only playlist text (a few KB), never video: the master
-    playlist and its first quality, since a master can answer while every quality behind it is refused."""
+    """(on air, CORS allowed) for one stream. Verifies playlist AND first media segment so geo-blocked/401/503
+    streams drop cleanly instead of appearing playable."""
     if url.startswith('yt:'):
         if url.endswith('#uploads'):
             youtube_uploads(url[3:].partition('#')[0])
@@ -256,20 +285,28 @@ def _check_url(url):
         return True, None
     try:
         status, body, headers, final = _read(url, {'Origin': 'http://homeflix.local'})
-        if status != 200 or '#EXTM3U' not in body[:1024]:
+        if status != 200 or '#EXTM3U' not in body[:1024] or 'geoblock' in final.lower():
             return False, None
         cors = headers.get('Access-Control-Allow-Origin') in ('*', 'http://homeflix.local')
         variants = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.startswith('#')]
         if '#EXT-X-STREAM-INF' not in body or not variants:
+            if variants and not _check_segment(urljoin(final, variants[-1])):
+                return False, None
             return True, cors
         # Players drop a quality that doesn't answer and use the next, so the channel is on air while any of its
         # first few qualities answers (ATV's 1080p one is often dead while 720p plays).
         for variant in variants[:3]:
+            vurl = urljoin(final, variant)
+            if 'geoblock' in vurl.lower():
+                continue
             try:
-                vstatus, vbody, vheaders, _ = _read(urljoin(final, variant), {'Origin': 'http://homeflix.local'})
+                vstatus, vbody, vheaders, vfinal = _read(vurl, {'Origin': 'http://homeflix.local'})
             except (requests.RequestException, OSError):
                 continue
-            if vstatus == 200 and '#EXTM3U' in vbody[:1024]:
+            if vstatus == 200 and '#EXTM3U' in vbody[:1024] and 'geoblock' not in vfinal.lower():
+                segs = [ln.strip() for ln in vbody.splitlines() if ln.strip() and not ln.startswith('#')]
+                if segs and not _check_segment(urljoin(vfinal, segs[-1])):
+                    continue
                 return True, cors and vheaders.get('Access-Control-Allow-Origin') in ('*', 'http://homeflix.local')
         return False, None
     except (requests.RequestException, OSError):
