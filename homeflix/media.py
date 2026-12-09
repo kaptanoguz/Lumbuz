@@ -219,7 +219,7 @@ def _transcode_cmd(path, start, audio, input_opts=(), q=0):
         # encoded audio track starts exactly at the seek point instead, and older ffmpeg (4.4 on the server) then
         # plays the sound up to one keyframe gap (several seconds) ahead of the picture.
         cmd += (['-noaccurate_seek'] if copy else []) + ['-ss', f"{start:.2f}"]
-    cmd += [*input_opts, '-i', ('concat:' + '|'.join(parts)) if parts else path, '-map', '0:v:0', '-map', f'0:a:{audio}?']
+    cmd += ['-fflags', '+genpts', *input_opts, '-i', ('concat:' + '|'.join(parts)) if parts else path, '-map', '0:v:0', '-map', f'0:a:{audio}?']
     if copy:
         cmd += ['-c:v', 'copy']
     elif has_vaapi():
@@ -351,7 +351,7 @@ def hls_start(path, start=0.0, audio=0, client='', voice=False, q=0):
             # Burst the first minute for a quick start, then stay a few times ahead of playback.
             cmd, track = _transcode_cmd(path, start, audio, _hls_input_opts(), q)
             cmd += _audio_args(track, track['codec'] == 'aac', voice)
-            cmd += ['-sn', '-f', 'hls', '-hls_time', '4', '-hls_init_time', '1', '-hls_list_size', '0',
+            cmd += ['-sn', '-avoid_negative_ts', 'make_zero', '-f', 'hls', '-hls_time', '4', '-hls_init_time', '1', '-hls_list_size', '0',
                     '-hls_playlist_type', 'event', '-hls_flags', 'independent_segments+temp_file',
                     '-hls_segment_filename', os.path.join(d, 'seg%05d.ts'), os.path.join(d, 'index.m3u8')]
             proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

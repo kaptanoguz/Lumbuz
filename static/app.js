@@ -429,6 +429,8 @@ function route() {
   const [view, arg] = (location.hash.slice(1) || 'home').split('/');
   S.view = ['home', 'movies', 'series', 'collections', 'kids', 'list', 'online', 'live', 'clips'].includes(view) ? view : 'home';
   if (MERGED && S.view === 'online') S.view = 'movies';
+  document.body.dataset.view = S.view;
+  if (S.view !== 'clips') ytmStop();
   if ((S.view === 'movies' || S.view === 'series')) S.browse[S.view].genre = arg ? decodeURIComponent(arg) : '';
   if (S.view === 'clips') CL.artist = arg ? decodeURIComponent(arg) : '';
   $$('[data-tab]').forEach(t => t.classList.toggle('active', t.dataset.tab === S.view));
@@ -1520,6 +1522,7 @@ function pTime() { const v = V(); return P.mode !== 'direct' ? P.offset + (v.cur
 function pDur() { const v = V(); return P.mode === 'direct' && isFinite(v.duration) && v.duration > 0 ? v.duration : (P.info?.duration || 0); }
 
 async function play(kind, id, opts = {}) {
+  ytmStop();
   const pl = $('#player');
   audioFocus.hold();
   if (!P.open) {
@@ -1573,6 +1576,7 @@ function loadSource(t) {
     api.get(`/api/hls/${P.kind}/${P.id}?a=${P.audio}&t=${t.toFixed(1)}&c=${HLS_CLIENT}${vm}${qualityQs()}`).then(r => {
       if (seq !== P.loadSeq || !P.open) return;
       if (typeof r.start === 'number' && !isNaN(r.start)) P.offset = r.start;
+      syncNativeTrack();
       v.src = r.url;
       P.hlsUrl = r.url;
       v.playbackRate = P.speed;
@@ -1704,6 +1708,7 @@ function closePlayerNow() {
   v.removeAttribute('src');
   v.load();
   P.open = false;
+  syncNativeTrack();
   audioFocus.release();
   try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none'; } catch {}
   P.loadSeq++;
@@ -1995,11 +2000,57 @@ function parseSubs(text) {
   }
   return cues.sort((a, b) => a.s - b.s);
 }
+function fmtVttTime(sec) {
+  const ms = Math.max(0, Math.round(sec * 1000));
+  const h = Math.floor(ms / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
+  const s = Math.floor((ms % 60000) / 1000);
+  const rem = ms % 1000;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(rem).padStart(3, '0')}`;
+}
+let _iosTrackBound = false;
+function syncNativeTrack() {
+  const v = V();
+  if (!v) return;
+  if (!_iosTrackBound) {
+    _iosTrackBound = true;
+    v.addEventListener('webkitbeginfullscreen', () => {
+      const tr = v.querySelector('track[data-lumbuz-sub]');
+      if (tr?.track) tr.track.mode = 'showing';
+    });
+    v.addEventListener('webkitendfullscreen', () => {
+      const tr = v.querySelector('track[data-lumbuz-sub]');
+      if (tr?.track) tr.track.mode = 'hidden';
+    });
+  }
+  v.querySelectorAll('track[data-lumbuz-sub]').forEach(el => el.remove());
+  if (P.subBlobUrl) { URL.revokeObjectURL(P.subBlobUrl); P.subBlobUrl = null; }
+  if (!P.open || !P.subs) return;
+  const shift = (P.mode !== 'direct' ? -(P.offset || 0) : 0) + (P.subDelay || 0);
+  const lines = ['WEBVTT', ''];
+  for (const c of P.subs.cues) {
+    const s = c.s + shift, e = c.e + shift;
+    if (e <= 0) continue;
+    const text = c.h.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?(?!i|b|u)[^>]+>/gi, '');
+    lines.push(`${fmtVttTime(Math.max(0, s))} --> ${fmtVttTime(e)}`, text, '');
+  }
+  P.subBlobUrl = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/vtt' }));
+  const tr = document.createElement('track');
+  tr.kind = 'subtitles';
+  tr.label = P.subs.label || 'Türkçe';
+  tr.srclang = 'tr';
+  tr.default = true;
+  tr.dataset.lumbuzSub = '1';
+  tr.src = P.subBlobUrl;
+  v.appendChild(tr);
+  if (tr.track) tr.track.mode = v.webkitDisplayingFullscreen ? 'showing' : 'hidden';
+}
 function setSubs(text, label, source) {
   const cues = parseSubs(text || '');
   if (!cues.length) { toast(T('Altyazı dosyası okunamadı')); return false; }
   P.subs = { cues, label, source };
   P.lastSubHTML = null;
+  syncNativeTrack();
   toast(`${icon('cc')} ${T('Altyazı')}: <b>${esc(tx(label))}</b>`);
   if ($('#p-panel').classList.contains('open')) renderPanel();
   return true;
@@ -2161,7 +2212,7 @@ async function playerAction(a, el) {
       toast(T(voiceMix() ? 'Konuşmalar öne çıkarıldı' : 'Orijinal ses'), 1400);
       return renderPanel();
     }
-    case 'sub-off': P.subs = null; store.set('subsOff', true); P.lastSubHTML = null; return renderPanel();
+    case 'sub-off': P.subs = null; store.set('subsOff', true); P.lastSubHTML = null; syncNativeTrack(); return renderPanel();
     case 'sub': store.set('subsOff', false); await loadServerSub(el.dataset.url, el.dataset.label, el.dataset.src); return renderPanel();
     case 'sub-file': return $('#sub-file').click();
     case 'dl-sub': {
@@ -2172,7 +2223,7 @@ async function playerAction(a, el) {
     }
     case 'sub-size': store.set('subSize', el.dataset.v); applySubStyle(); return renderPanel();
     case 'sub-box': store.set('subBox', !store.get('subBox', false)); applySubStyle(); return renderPanel();
-    case 'sub-delay': P.subDelay = Math.round((P.subDelay + parseFloat(el.dataset.v)) * 10) / 10; P.lastSubHTML = null; return renderPanel();
+    case 'sub-delay': P.subDelay = Math.round((P.subDelay + parseFloat(el.dataset.v)) * 10) / 10; P.lastSubHTML = null; syncNativeTrack(); return renderPanel();
   }
 }
 
@@ -2780,6 +2831,7 @@ const OP = { open: false, kind: '', tm: 0, s: 0, e: 0, info: null, t: 0, d: 0, l
 const oFrame = () => $('#o-frame');
 
 async function playOnline(spec, opts = {}) {
+  ytmStop();
   const [k, tmS, sS, eS] = spec.split(':');
   const kind = k === 'm' ? 'm' : 's', tm = +tmS;
   let info = OL.details.get(`${kind}:${tm}`);
@@ -3466,6 +3518,7 @@ function stopLiveMedia() {
 }
 
 async function openLive(id) {
+  ytmStop();
   if (!LV.pool.has(id)) await loadLive();
   const ch = liveFind(id);
   if (!ch) return toast(T('Kanal bulunamadı.'));
@@ -4117,6 +4170,8 @@ const _ytm = {
   apiReady: false,
   apiLoading: false,
   tick: null,
+  playSeq: 0,
+  errTimer: null,
   curTime: 0,
   durTime: 0,
   dlStatus: {},
@@ -4542,8 +4597,53 @@ function ytmOpenNP(open, tab) {
   }
 }
 
+function ytmStop() {
+  _ytm.playSeq++;
+  clearTimeout(_ytm.errTimer);
+  _ytm.errTimer = null;
+  clearInterval(_ytm.tick);
+  _ytm.tick = null;
+  ytmOpenNP(false);
+  $('#ytm-dock')?.classList.remove('open', 'np-open');
+  $('.ym-shell')?.classList.remove('has-dock');
+  if (_ytm.player) {
+    try { _ytm.player.pauseVideo?.(); } catch {}
+    try { _ytm.player.stopVideo?.(); } catch {}
+    try { _ytm.player.destroy?.(); } catch {}
+    _ytm.player = null;
+  }
+  const host = $('#ym-yt-host');
+  if (host) host.innerHTML = '';
+  _ytm.queue = [];
+  _ytm.idx = 0;
+  _ytm.playing = false;
+  _ytm.curTime = 0;
+  _ytm.durTime = 0;
+  _ytm.activeLines = [];
+  _ytm.activeLineIdx = -1;
+  const pb = $('#ym-dock-play');
+  if (pb) pb.innerHTML = icon('play', 'fill');
+  const fill = $('#ym-dock-fill');
+  if (fill) fill.style.width = '0%';
+  const tm = $('#ym-dock-time');
+  if (tm) tm.textContent = '0:00 / 0:00';
+  $$('.ym-sqcard.active, .ym-qpitem.active').forEach(el => el.classList.remove('active'));
+}
+
+function ytmSyncActiveCards() {
+  const cur = _ytm.queue[_ytm.idx];
+  const vid = cur?.vid || '';
+  $$('.ym-sqcard, .ym-qpitem').forEach(el => {
+    const raw = el.dataset.ytmPlay;
+    if (!raw) return el.classList.remove('active');
+    const [key, idxStr] = raw.split(':');
+    const item = ytmResolveList(key)[parseInt(idxStr) || 0];
+    el.classList.toggle('active', !!(vid && item && item.vid === vid));
+  });
+}
+
 async function ytmStartQueue(items, startIdx = 0, openFullscreen = true) {
-  if (!items || !items.length) return;
+  if (!items || !items.length || S.view !== 'clips') return;
   ensureYtmDock();
   _ytm.queue = items.slice();
   _ytm.idx = Math.max(0, Math.min(startIdx, items.length - 1));
@@ -4555,7 +4655,10 @@ async function ytmStartQueue(items, startIdx = 0, openFullscreen = true) {
 
 async function ytmPlayAt(newIdx, exact = false) {
   const q = _ytm.queue;
-  if (!q.length) return;
+  if (!q.length || S.view !== 'clips') return;
+  const seq = ++_ytm.playSeq;
+  clearTimeout(_ytm.errTimer);
+  _ytm.errTimer = null;
   if (!exact && _ytm.shuffle && newIdx !== _ytm.idx && q.length > 2) {
     let r = _ytm.idx;
     while (r === _ytm.idx) r = Math.floor(Math.random() * q.length);
@@ -4578,10 +4681,12 @@ async function ytmPlayAt(newIdx, exact = false) {
   if ($('#ym-np-artist')) $('#ym-np-artist').textContent = cur.artist;
   if ($('#ym-np-bg')) $('#ym-np-bg').style.backgroundImage = `url("${cur.thumb}")`;
   ytmSyncLikeButtons(cur.vid);
+  ytmSyncActiveCards();
   ytmRenderQueue();
   ytmLoadSyncedLyrics(cur);
 
   const ok = await ytmLoadAPI();
+  if (seq !== _ytm.playSeq || S.view !== 'clips' || !_ytm.queue.length) return;
   if (ok && window.YT && window.YT.Player) {
     if (_ytm.player && typeof _ytm.player.loadVideoById === 'function') {
       _ytm.player.loadVideoById(cur.vid);
@@ -4596,15 +4701,29 @@ async function ytmPlayAt(newIdx, exact = false) {
         host: 'https://www.youtube-nocookie.com',
         playerVars: { autoplay: 1, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3 },
         events: {
+          onReady: () => {
+            if (seq !== _ytm.playSeq || S.view !== 'clips' || !_ytm.queue.length) ytmStop();
+          },
           onStateChange: ev => {
+            if (seq !== _ytm.playSeq || S.view !== 'clips' || !_ytm.queue.length) {
+              ytmStop();
+              return;
+            }
             _ytm.playing = (ev.data === 1);
             const pb = $('#ym-dock-play');
             if (pb) pb.innerHTML = _ytm.playing ? icon('pause', 'fill') : icon('play', 'fill');
-            if (ev.data === 0) ytmPlayAt(_ytm.repeat ? _ytm.idx : _ytm.idx + 1, _ytm.repeat);
+            if (ev.data === 0 && _ytm.queue.length && S.view === 'clips') {
+              ytmPlayAt(_ytm.repeat ? _ytm.idx : _ytm.idx + 1, _ytm.repeat);
+            }
           },
           onError: () => {
+            if (seq !== _ytm.playSeq || S.view !== 'clips' || !_ytm.queue.length) return;
             toast(T('Bu parça YouTube tarafından kısıtlanmış, sıradakine geçiliyor...'), 2400);
-            setTimeout(() => ytmPlayAt(_ytm.idx + 1, false), 1100);
+            _ytm.errTimer = setTimeout(() => {
+              if (seq === _ytm.playSeq && S.view === 'clips' && _ytm.queue.length) {
+                ytmPlayAt(_ytm.idx + 1, false);
+              }
+            }, 1100);
           }
         }
       });
@@ -4835,16 +4954,28 @@ document.addEventListener('click', e => {
   }
   const ctl = e.target.closest('[data-ym-ctl]');
   if (ctl) {
+    e.stopPropagation();
     const a = ctl.dataset.ymCtl;
-    if (a === 'prev') ytmPlayAt(_ytm.idx - 1, true);
-    else if (a === 'next') ytmPlayAt(_ytm.idx + 1, false);
-    else if (a === 'toggle' && _ytm.player) {
-      try { _ytm.playing ? _ytm.player.pauseVideo() : _ytm.player.playVideo(); } catch {}
+    if (a === 'prev') { if (_ytm.queue.length) ytmPlayAt(_ytm.idx - 1, true); }
+    else if (a === 'next') { if (_ytm.queue.length) ytmPlayAt(_ytm.idx + 1, false); }
+    else if (a === 'toggle') {
+      if (_ytm.player) {
+        try {
+          const st = _ytm.player.getPlayerState?.();
+          const isPlaying = st === 1 || (st === undefined && _ytm.playing);
+          if (isPlaying) _ytm.player.pauseVideo();
+          else _ytm.player.playVideo();
+          _ytm.playing = !isPlaying;
+          const pb = $('#ym-dock-play');
+          if (pb) pb.innerHTML = _ytm.playing ? icon('pause', 'fill') : icon('play', 'fill');
+        } catch {}
+      } else if (_ytm.queue.length) {
+        ytmPlayAt(_ytm.idx, true);
+      }
     } else if (a === 'shuffle') {
       _ytm.shuffle = !_ytm.shuffle;
       ctl.classList.toggle('active', _ytm.shuffle);
     } else if (a === 'like') {
-      e.stopPropagation();
       ytmToggleLike(_ytm.queue[_ytm.idx]);
     } else if (a === 'mode') {
       ytmSetMode(_ytm.mode === 'video' ? 'song' : 'video');
@@ -4859,10 +4990,8 @@ document.addEventListener('click', e => {
       const cur = _ytm.queue[_ytm.idx];
       if (cur) ytmDownloadItem(cur.vid, cur.artist, cur.title, ctl);
     } else if (a === 'stop') {
-      ytmOpenNP(false);
-      $('#ytm-dock')?.classList.remove('open');
-      $('.ym-shell')?.classList.remove('has-dock');
-      if (_ytm.player) { try { _ytm.player.stopVideo(); } catch {} }
+      e.preventDefault();
+      ytmStop();
     }
   }
 });

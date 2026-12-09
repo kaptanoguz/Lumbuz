@@ -951,7 +951,8 @@ def sub_lookup(kind, iid):
 @app.route('/api/subs/search/<kind>/<int:iid>')
 def subs_search(kind, iid):
     path = media_path(kind, iid)
-    return jsonify(subtitles.search_online(path, sub_lookup(kind, iid)[0]))
+    query, ids = sub_lookup(kind, iid)
+    return jsonify(subtitles.search_online(path, query, ids=ids))
 
 
 # Played without a Turkish subtitle: the server looks one up on OpenSubtitles (it, not the TV, needs internet).
