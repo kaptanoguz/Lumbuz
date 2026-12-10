@@ -1512,6 +1512,8 @@ const qualityLimit = () => {
   return q && !P.qOff && w > QUALITY_W[q] * 1.05 ? q : 0;
 };
 const qualityQs = () => qualityLimit() ? `&q=${qualityLimit()}` : '';
+const canHEVC = () => { try { return !!document.createElement('video').canPlayType('video/mp4; codecs="hvc1.1.6.L120.90"'); } catch { return false; } };
+const hevcQs = () => (!qualityLimit() && canHEVC()) ? '&hevc=1' : '';
 const srcQualityLabel = () => {
   const w = P.info?.video?.width || 0;
   return w >= 3000 ? '4K' : w >= 1700 ? '1080p' : w >= 1200 ? '720p' : w ? '480p' : '';
@@ -1573,7 +1575,7 @@ function loadSource(t) {
   const vm = useVoiceMix() ? '&vm=1' : '';
   if (P.mode === 'hls') {
     P.offset = t;
-    api.get(`/api/hls/${P.kind}/${P.id}?a=${P.audio}&t=${t.toFixed(1)}&c=${HLS_CLIENT}${vm}${qualityQs()}`).then(r => {
+    api.get(`/api/hls/${P.kind}/${P.id}?a=${P.audio}&t=${t.toFixed(1)}&c=${HLS_CLIENT}${vm}${qualityQs()}${hevcQs()}`).then(r => {
       if (seq !== P.loadSeq || !P.open) return;
       if (typeof r.start === 'number' && !isNaN(r.start)) P.offset = r.start;
       syncNativeTrack();
@@ -1587,7 +1589,7 @@ function loadSource(t) {
   if (P.mode === 'stream') {
     P.offset = t;
     if (!t) {
-      v.src = `${base}?mode=stream&a=${P.audio}${vm}${qualityQs()}`;
+      v.src = `${base}?mode=stream&a=${P.audio}${vm}${qualityQs()}${hevcQs()}`;
       v.playbackRate = P.speed;
       v.play().catch(() => {});
       return;
@@ -1595,7 +1597,7 @@ function loadSource(t) {
     const go = s => {
       if (seq !== P.loadSeq || !P.open) return;
       P.offset = s;
-      v.src = `${base}?mode=stream&a=${P.audio}&t=${t.toFixed(1)}${vm}${qualityQs()}`;
+      v.src = `${base}?mode=stream&a=${P.audio}&t=${t.toFixed(1)}${vm}${qualityQs()}${hevcQs()}`;
       v.playbackRate = P.speed;
       v.play().catch(() => {});
     };

@@ -57,9 +57,12 @@ def quality_width(info, q):
     return target if target and width > target * 1.05 else 0
 
 
-def needs_encode(info, q=0):
-    """True when playback re-encodes the picture (not H.264, or a lower quality was picked)."""
-    return (info.get('video') or {}).get('codec', 'h264') != 'h264' or bool(quality_width(info, q))
+def needs_encode(info, q=0, hevc_ok=False):
+    """True when playback re-encodes the picture (not H.264/HEVC-if-supported, or a lower quality was picked)."""
+    v = (info.get('video') or {}).get('codec', 'h264')
+    if v == 'h264' or (hevc_ok and v in ('hevc', 'h265')):
+        return bool(quality_width(info, q))
+    return True
 
 
 def encoders_busy():
@@ -201,13 +204,13 @@ def _audio_args(track, copy_ok, voice):
     return ['-c:a', 'aac', '-b:a', '192k', '-ac', '2']
 
 
-def _transcode_cmd(path, start, audio, input_opts=(), q=0):
-    """ffmpeg command up to the audio codec (input, mapping, H.264 video); returns it with the source audio codec.
+def _transcode_cmd(path, start, audio, input_opts=(), q=0, hevc_ok=False):
+    """ffmpeg command up to the audio codec (input, mapping, H.264/HEVC video); returns it with the source audio codec.
     q (720 / 480) scales the picture down and caps its bitrate for slow connections."""
     info = probe(path)
     v = (info['video'] or {}).get('codec', 'h264')
     width = quality_width(info, q)
-    copy = v == 'h264' and not width
+    copy = (v == 'h264' or (hevc_ok and v in ('hevc', 'h265'))) and not width
     tracks = info['audio']
     audio = audio if 0 <= audio < len(tracks) else 0
     parts = vob_parts(path)
@@ -221,27 +224,26 @@ def _transcode_cmd(path, start, audio, input_opts=(), q=0):
         cmd += (['-noaccurate_seek'] if copy else []) + ['-ss', f"{start:.2f}"]
     cmd += ['-fflags', '+genpts', *input_opts, '-i', ('concat:' + '|'.join(parts)) if parts else path, '-map', '0:v:0', '-map', f'0:a:{audio}?']
     if copy:
-        cmd += ['-c:v', 'copy']
+        cmd += ['-c:v', 'copy'] + (['-tag:v', 'hvc1'] if v in ('hevc', 'h265') else [])
     elif has_vaapi():
         scale = f',scale_vaapi=w={width}:h=-2' if width else ''
         cmd += ['-vf', f'format=nv12,hwupload{scale}', '-c:v', 'h264_vaapi']
     else:
-        # A lower quality uses the quicker preset: on the 4-core server 720p ran at ~2.3x real time with veryfast,
-        # too tight for two viewers at once. The bitrate cap keeps the picture size in check either way.
-        cmd += (['-vf', f'scale={width}:-2'] if width else []) + \
-               ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '23', '-g', '48', '-pix_fmt', 'yuv420p']
+        # On 4 ARM cores without hardware encoding, ultrafast + fast_bilinear keeps 10-bit x265 transcodes safely above 1x.
+        cmd += (['-vf', f'scale={width}:-2:flags=fast_bilinear'] if width else []) + \
+               ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-g', '48', '-pix_fmt', 'yuv420p']
     if not copy:
         rate = QUALITY[q][1] if width else '6000k'
         cmd += ['-maxrate', rate, '-bufsize', str(int(rate[:-1]) * 2) + 'k']
     return cmd, (tracks[audio] if tracks else {'codec': 'aac', 'channels': 2})
 
 
-def stream(path, start=0.0, audio=0, voice=False, q=0):
+def stream(path, start=0.0, audio=0, voice=False, q=0, hevc_ok=False):
     """Live transcode as fragmented MP4, or None when the picture must be re-encoded and the server is busy."""
-    encode = needs_encode(probe(path), q)
+    encode = needs_encode(probe(path), q, hevc_ok=hevc_ok)
     if encode and encoders_busy():
         return None
-    cmd, track = _transcode_cmd(path, start, audio, q=q)
+    cmd, track = _transcode_cmd(path, start, audio, q=q, hevc_ok=hevc_ok)
     args = _audio_args(track, track['codec'] in ('aac', 'mp3'), voice)
     if args[-1] == 'copy' and track['codec'] == 'aac':
         args += ['-bsf:a', 'aac_adtstoasc']
@@ -327,11 +329,11 @@ def _hls_input_opts():
     return _readrate_opts
 
 
-def hls_start(path, start=0.0, audio=0, client='', voice=False, q=0):
+def hls_start(path, start=0.0, audio=0, client='', voice=False, q=0, hevc_ok=False):
     """Starts (or reuses) a segmenting session and returns its id once the first segment exists. Returns 'busy'
     when the picture must be re-encoded and the server already runs as many encodes as it can."""
     global _hls_reaper
-    sid = hashlib.sha1(f"{client}|{path}|{start:.1f}|{audio}|{int(voice)}|{q}".encode()).hexdigest()[:20]
+    sid = hashlib.sha1(f"{client}|{path}|{start:.1f}|{audio}|{int(voice)}|{q}|{int(hevc_ok)}".encode()).hexdigest()[:20]
     with _hls_lock:
         if _hls_reaper is None:
             _hls_reaper = threading.Thread(target=_hls_reap, daemon=True)
@@ -340,7 +342,7 @@ def hls_start(path, start=0.0, audio=0, client='', voice=False, q=0):
         if not s:
             for other in [k for k, o in _hls.items() if client and o['client'] == client]:
                 _hls_kill(other)
-            encode = needs_encode(probe(path), q)
+            encode = needs_encode(probe(path), q, hevc_ok=hevc_ok)
             if encode and encoders_busy():
                 return 'busy'
             for old in sorted(_hls, key=lambda k: _hls[k]['last'])[:max(0, len(_hls) - HLS_MAX + 1)]:
@@ -349,7 +351,7 @@ def hls_start(path, start=0.0, audio=0, client='', voice=False, q=0):
             shutil.rmtree(d, ignore_errors=True)
             os.makedirs(d)
             # Burst the first minute for a quick start, then stay a few times ahead of playback.
-            cmd, track = _transcode_cmd(path, start, audio, _hls_input_opts(), q)
+            cmd, track = _transcode_cmd(path, start, audio, _hls_input_opts(), q, hevc_ok=hevc_ok)
             cmd += _audio_args(track, track['codec'] == 'aac', voice)
             cmd += ['-sn', '-avoid_negative_ts', 'make_zero', '-f', 'hls', '-hls_time', '4', '-hls_init_time', '1', '-hls_list_size', '0',
                     '-hls_playlist_type', 'event', '-hls_flags', 'independent_segments+temp_file',

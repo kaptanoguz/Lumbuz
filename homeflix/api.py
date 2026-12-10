@@ -698,7 +698,8 @@ def play(kind, iid):
     if request.args.get('mode') != 'stream' and audio == 0 and info['direct'] and not media.quality_width(info, q):
         mime = 'video/webm' if path.lower().endswith('.webm') else 'video/mp4'
         return send_file(path, mimetype=mime, conditional=True)
-    r = media.stream(path, request.args.get('t', 0, type=float), audio, request.args.get('vm') == '1', q)
+    r = media.stream(path, request.args.get('t', 0, type=float), audio, request.args.get('vm') == '1', q,
+                     hevc_ok=request.args.get('hevc') == '1')
     if r is None:
         return Response('busy', status=503, mimetype='text/plain', headers={'Retry-After': '10'})
     return r
@@ -871,7 +872,8 @@ def api_hls(kind, iid):
     req_t = max(0.0, request.args.get('t', 0, type=float))
     q = request.args.get('q', 0, type=int)
     sid = media.hls_start(path, req_t, request.args.get('a', 0, type=int),
-                          request.args.get('c', '')[:64], request.args.get('vm') == '1', q)
+                          request.args.get('c', '')[:64], request.args.get('vm') == '1', q,
+                          hevc_ok=request.args.get('hevc') == '1')
     if sid == 'busy':
         return jsonify({'error': 'busy'}), 503
     if not sid:
