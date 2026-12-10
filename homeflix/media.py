@@ -229,9 +229,9 @@ def _transcode_cmd(path, start, audio, input_opts=(), q=0):
         # A lower quality uses the quicker preset: on the 4-core server 720p ran at ~2.3x real time with veryfast,
         # too tight for two viewers at once. The bitrate cap keeps the picture size in check either way.
         cmd += (['-vf', f'scale={width}:-2'] if width else []) + \
-               ['-c:v', 'libx264', '-preset', 'superfast' if width else 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p']
-    if width:
-        rate = QUALITY[q][1]
+               ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '23', '-g', '48', '-pix_fmt', 'yuv420p']
+    if not copy:
+        rate = QUALITY[q][1] if width else '6000k'
         cmd += ['-maxrate', rate, '-bufsize', str(int(rate[:-1]) * 2) + 'k']
     return cmd, (tracks[audio] if tracks else {'codec': 'aac', 'channels': 2})
 
