@@ -120,6 +120,23 @@ If you'd rather run the code directly on Linux, all you need is Python 3. The fi
 
 Lumbuz uses port 5000. If something else on your computer already uses it, pick another one with the `LUMBUZ_PORT` setting, for example `LUMBUZ_PORT=8080 ./run.sh`.
 
+### Library audit
+
+`python -m homeflix.audit` reads the library database (`homeflix.db`) and reports three things, without scanning the disks again and without changing any file or database row:
+
+- **missing** — episode numbers that fall in a hole in a season you already have (1, 2, 4 means 3 is missing), and season numbers with the same kind of hole. Extras and season 0 are ignored.
+- **dupes** — the same movie (title and year, or the same TMDb id) or the same episode (series + SxxEyy) stored as more than one file. Runtime and file size only change how confident the match is.
+- **nosubs** — videos with no subtitle file beside them and none in a `Subs/` folder (the same rules playback uses). Add `--probe` to also ignore files that already have a subtitle track inside them.
+
+```bash
+python -m homeflix.audit                 # all three, as text
+python -m homeflix.audit missing
+python -m homeflix.audit dupes --json
+python -m homeflix.audit nosubs --probe
+```
+
+If the movie and series folders are not plugged in, the command still exits normally. It reports gaps and duplicates from the database and skips the subtitle check, which would have to open the files. The functions behind the command (`homeflix.audit.audit` and the report helpers) return plain dicts and lists, for a health page to render later.
+
 ## Contact
 
 Questions, ideas or just want to say hi? Write to [info@esoramaritime.com](mailto:info@esoramaritime.com) or visit [esoramaritime.com](https://esoramaritime.com).
