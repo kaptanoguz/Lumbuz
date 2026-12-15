@@ -1,0 +1,9 @@
+{
+  "movie_roots": ["/srv/lumbuz/Filmler", "/srv/lumbuz/Drive/Filmler"],
+  "series_roots": ["/srv/lumbuz/Diziler", "/srv/lumbuz/Drive/Diziler"],
+  "mounts": ["/srv/lumbuz/Drive"],
+  "db": "/var/lib/lumbuz/arsiv.db",
+  "jobs": 2,
+  "probe_timeout_sec": 45,
+  "secrets_file": "/opt/lumbuz/secrets.json"
+}

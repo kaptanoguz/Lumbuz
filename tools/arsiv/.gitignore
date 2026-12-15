@@ -1,0 +1,4 @@
+/lumbuz-arsiv
+*.db
+*.db-wal
+*.db-shm
