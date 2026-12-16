@@ -971,6 +971,7 @@ function stCats() {
     ['random', 'shuffle', 'Rastgele film', 'Rastgele film düğmesinin hangi filmlerden seçeceği.'],
     ST.s.local && ['downloads', 'download', 'İndirmeler', 'Kütüphane dosyaları indirilirken ağın ne kadarının kullanılacağı.'],
     ST.s.local && ['clients', 'monitor', 'Bağlı cihazlar', 'Bu sunucuyu kullanan cihazlar, ne izleyip ne indirdikleri.'],
+    ST.s.local && ['audit', 'gauge', 'Kütüphane Denetimi', 'Eksik bölümler, çift dosyalar ve altyazısız videolar.'],
     ['devices', 'wifi', 'Diğer cihazlar', 'Telefon, tablet ve TV’den Lumbuz’a bağlanın.'],
     ['lang', 'lang', 'Dil · Language', 'Menülerin ve düğmelerin dili.'],
     ['keys', 'keyboard', 'Klavye kısayolları', 'Bilgisayarda klavyeyle hızlı kullanım.'],
@@ -1124,6 +1125,11 @@ const ST_PANELS = {
     CL_DEV.edit = '';
     setTimeout(loadClients, 0);
     return `<div id="st-clients">${CL_DEV.list ? clientsHtml() : '<div class="st-wait"><div class="spin"></div></div>'}</div>`;
+  },
+
+  audit: () => {
+    if (!ST_AUDIT.data && !ST_AUDIT.loading) setTimeout(() => loadAudit(), 0);
+    return `<div id="st-audit">${auditHtml()}</div>`;
   },
 
   devices: s => {
@@ -1412,7 +1418,86 @@ async function settingsAction(a) {
     toast(T('Ayarlar kaydedildi, tarama başladı'));
   } else if (a === 'rescan') { await api.post('/api/rescan'); toast(T('Diskteki dosyalar taranıyor…')); }
   else if (a === 'enrich') { await api.post('/api/enrich'); toast(T('Eksik bilgiler yeniden aranıyor')); }
+  else if (a === 'audit-run') { return loadAudit({ tmdb: false, probe: false, lang: '' }); }
+  else if (a === 'audit-tmdb') { return loadAudit({ tmdb: true }); }
+  else if (a === 'audit-tr') { return loadAudit({ lang: ST_AUDIT.lang === 'tr' ? '' : 'tr' }); }
+  else if (a === 'audit-probe') { return loadAudit({ probe: !ST_AUDIT.probe }); }
   pollStatus(true);
+}
+
+const ST_AUDIT = { data: null, loading: false, tmdb: false, probe: false, lang: '' };
+function fmtAuditSize(bytes) {
+  if (!bytes) return '';
+  let v = bytes, u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${i === 0 ? v : v.toFixed(1)} ${u[i]}`;
+}
+async function loadAudit(opts = {}) {
+  Object.assign(ST_AUDIT, opts);
+  ST_AUDIT.loading = true;
+  const box = $('#st-audit');
+  if (box) box.innerHTML = auditHtml();
+  const qs = new URLSearchParams({ report: 'all' });
+  if (ST_AUDIT.tmdb) qs.set('tmdb', '1');
+  if (ST_AUDIT.probe) qs.set('probe', '1');
+  if (ST_AUDIT.lang) qs.set('lang', ST_AUDIT.lang);
+  try {
+    ST_AUDIT.data = await api.get(`/api/audit?${qs.toString()}`);
+  } catch {
+    toast(T('Denetim çalıştırılamadı'));
+  } finally {
+    ST_AUDIT.loading = false;
+    if ($('#st-audit') && ST.cat === 'audit') $('#st-audit').innerHTML = auditHtml();
+  }
+}
+function auditHtml() {
+  const d = ST_AUDIT.data;
+  const controls = `
+    ${stGroup(T('Denetim Seçenekleri'))}
+    ${stRow({ ic: 'refresh', title: T('Hızlı Denetim'), sub: T('Veritabanından eksik bölüm boşluklarını, çift kayıtları ve yan altyazıları tarar.'), attrs: 'data-action="audit-run"', end: icon('right', 'st-end') })}
+    ${stRow({ ic: 'search', title: T('TMDb ile Eksikleri Tara'), sub: T('Yayınlanmış ama kütüphanede olmayan sezon sonu bölümlerini de kontrol eder.'), attrs: 'data-action="audit-tmdb"', end: icon('right', 'st-end') })}
+    ${stSwitch('data-action="audit-tr"', ST_AUDIT.lang === 'tr', T('Sadece Türkçe altyazı ara'), T('Türkçe (.tr.srt / tur) altyazısı olmayan videoları listeler.'), 'cc')}
+    ${stSwitch('data-action="audit-probe"', ST_AUDIT.probe, T('Gömülü altyazıları da kontrol et'), T('ffprobe ile dosya içindeki gömülü altyazılara bakar (Drive üzerinde yavaş olabilir).'), 'info')}`;
+  if (ST_AUDIT.loading && !d) return `${controls}<div class="st-wait"><div class="spin"></div></div>`;
+  if (!d) return controls;
+  if (!d.ok) return `${controls}${stHint(esc((d.notes || ['Denetim yapılamadı.'])[0]))}`;
+  const miss = d.missing || [];
+  const dupesM = (d.dupes && d.dupes.movies) || [];
+  const dupesE = (d.dupes && d.dupes.episodes) || [];
+  const nosubs = d.nosubs || [];
+  const tiles = `<div class="st-tiles four">
+    ${stTile(T('Eksik Dizi'), miss.length)}
+    ${stTile(T('Çift Film'), dupesM.length)}
+    ${stTile(T('Çift Bölüm'), dupesE.length)}
+    ${stTile(T('Altyazısız'), d.drive_available ? nosubs.length : '—')}
+  </div>`;
+  const loadingHint = ST_AUDIT.loading ? `<div class="st-wait"><div class="spin"></div></div>` : '';
+  const missRows = miss.length
+    ? miss.slice(0, 40).map(show => {
+        const parts = [];
+        for (const s of show.seasons || []) parts.push(`S${String(s.season).padStart(2, '0')}: ${s.missing.slice(0, 10).join(', ')}${s.missing.length > 10 ? '…' : ''}`);
+        if ((show.missing_seasons || []).length) parts.push(`${T('Eksik sezon')}: ${show.missing_seasons.join(', ')}`);
+        return stRow({ ic: 'series', title: esc(show.title || '—'), sub: esc(parts.join(' · ')), value: show.year ? esc(show.year) : '' });
+      }).join('')
+    : stHint(T('Eksik bölüm bulunamadı.'));
+  const dupeRows = (dupesM.length || dupesE.length)
+    ? [
+        ...dupesM.slice(0, 30).map(g => stRow({ ic: 'movies', title: `${esc(g.title)}${g.year ? ` (${esc(g.year)})` : ''}`, sub: esc(g.files.map(f => `${f.path}${f.size ? ' · ' + fmtAuditSize(f.size) : ''}`).join(' | ')), value: esc(g.confidence) })),
+        ...dupesE.slice(0, 30).map(g => stRow({ ic: 'series', title: `${esc(g.series)} ${esc(g.code)}`, sub: esc(g.files.map(f => `${f.path}${f.size ? ' · ' + fmtAuditSize(f.size) : ''}`).join(' | ')), value: esc(g.confidence) })),
+      ].join('')
+    : stHint(T('Çift kayıt bulunamadı.'));
+  const nosubRows = !d.drive_available
+    ? stHint(T('Medya klasörleri bağlı olmadığı için altyazı dosya kontrolü atlandı.'))
+    : (nosubs.length
+        ? nosubs.slice(0, 50).map(it => stRow({ ic: it.kind === 'episode' ? 'series' : 'movies', title: esc(it.kind === 'episode' ? `${it.series || it.title} ${it.code || ''}` : `${it.title}${it.year ? ` (${it.year})` : ''}`), sub: esc(it.path) })).join('')
+          + (nosubs.length > 50 ? stHint(T('İlk 50 kayıt gösteriliyor (toplam {n}).', { n: nosubs.length })) : '')
+        : stHint(T('Altyazısız video bulunamadı.')));
+  const notes = (d.notes || []).map(n => stHint(esc(n))).join('');
+  return `${tiles}${controls}${loadingHint}
+    ${stGroup(`${T('Eksik Bölümler')} (${miss.length})`)}${missRows}
+    ${stGroup(`${T('Çift Kayıtlar')} (${dupesM.length + dupesE.length})`)}${dupeRows}
+    ${stGroup(`${T('Altyazısız Videolar')}${ST_AUDIT.lang ? ` (${ST_AUDIT.lang})` : ''}`)}${nosubRows}
+    ${notes}`;
 }
 
 /* ================================================================ status polling */

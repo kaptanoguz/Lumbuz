@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file
 
-from . import activity, auth, clipmeta, clips, downloads, iptv, library, livetv, media, metadata, online, state, subtitles, tracker, trailers
+from . import activity, audit, auth, clipmeta, clips, downloads, iptv, library, livetv, media, metadata, online, state, subtitles, tracker, trailers
 from .config import ADMIN_EMAILS, BASE_DIR, CANONICAL_HOST, ONLINE_EMBED, POSTERS_DIR, PUBLIC
 from .db import LOCAL_VIEWER, library_dirs, load_settings, save_settings, session
 from .names import EXTRA_BASE, extra_title, fold, sequel_key
@@ -1084,6 +1084,20 @@ def _follow_tmdb():
         return int(tm), d
     except (TypeError, ValueError):
         abort(400)
+
+
+@app.route('/api/audit')
+def api_audit():
+    if not is_local_request():
+        abort(403)
+    report = request.args.get('report', 'all')
+    probe = request.args.get('probe') == '1'
+    tmdb = request.args.get('tmdb') == '1'
+    lang = (request.args.get('lang') or '').strip() or None
+    try:
+        return jsonify(audit.audit(report=report, probe_embedded=probe, lang=lang, tmdb=tmdb))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
 
 
 @app.route('/api/follows', methods=['GET', 'POST'])
