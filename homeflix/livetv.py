@@ -40,9 +40,9 @@ CHANNELS = [
                                               'https://ciner.daioncdn.net/showtv/showtv.m3u8?app=4bc856ef-4c68-4a94-bc87-37dfaaa66558']),
     ('TLC.tr', 'TLC', 'belgesel', '720p', ['https://dogus.daioncdn.net/tlc/tlc.m3u8?app=1aca0aa1-06e3-41ff-a8e5-38d7df475469'], 'tr'),
     ('TV85.tr', 'TV8,5', 'ulusal', '1080p', ['https://tv8.daioncdn.net/tv8bucuk/tv8bucuk.m3u8?app=tv8bucuk_web&ce=3'], 'tr'),
-    ('TV4.tr', 'TV4', 'ulusal', '1080p', ['https://turkmedya-live.ercdn.net/tv4/tv4.m3u8']),
+    ('TV4.tr', 'TV4', 'ulusal', '1080p', ['https://tv4-live.lg.mncdn.com/tv4_turkmedya/live.m3u8']),
     ('BiKanal.tr', 'Bi Kanal', 'ulusal', '1080p', ['https://bikanal-live.ercdn.net/bikanal/bikanal.m3u8']),
-    ('360.tr', '360', 'ulusal', '1080p', ['https://turkmedya-live.ercdn.net/tv360/tv360.m3u8']),
+    ('360.tr', '360', 'ulusal', '1080p', ['https://360tv-live.lg.mncdn.com/tv360_turkmedya/live.m3u8']),
     ('KozaTV.tr', 'Koza TV', 'ulusal', 'HD', ['yt:UC4Ohyy56H4EZAy0Pagsv3iA#Upe7kEomEO0']),
     ('TRTGenc.tr', 'TRT Genç', 'ulusal', '1440p', ['https://tv-trtgenc.medya.trt.com.tr/master.m3u8'], 'tr'),
     ('DMAX.tr', 'DMAX', 'belgesel', '720p', ['https://dogus.daioncdn.net/dmax/dmax.m3u8?app=5a02c599-d17e-4982-9b04-090934d51af7'], 'tr'),
@@ -55,7 +55,7 @@ CHANNELS = [
                                               'yt:UCoHnRpOS5rL62jTmSDO5Npw']),
     ('HaberturkTV.tr', 'Habertürk', 'haber', '1080p', ['https://ciner.daioncdn.net/haberturktv/haberturktv.m3u8?app=c98ab0b0-50cc-495b-bb37-778e91f5ff5b&ce=3']),
     ('HaberGlobal.tr', 'Haber Global', 'haber', 'HD', ['yt:UCtc-a9ZUIg0_5HpsPxEO7Qg#EqoCJ8BPxtE']),
-    ('24TV.tr', 'TV24', 'haber', '1080p', ['https://turkmedya-live.ercdn.net/tv24/tv24.m3u8']),
+    ('24TV.tr', 'TV24', 'haber', '1080p', ['https://kanal24-live.lg.mncdn.com/kanal24_turkmedya/live.m3u8', 'yt:UCN7VYCsI4Lx1-J4_BtjoWUA']),
     ('BloombergHT.tr', 'Bloomberg HT', 'haber', '720p', ['https://ciner.daioncdn.net/bloomberght/bloomberght.m3u8?app=201b9556-b11c-4d92-b264-f21fd24e9aaf&ce=3']),
     ('CNBCe.tr', 'CNBC-e', 'haber', 'HD', ['https://hnpsechtsc.turknet.ercdn.net/xpnvudnlsv/cnbc-e/cnbc-e.m3u8']),
     ('TBMMTV.tr', 'TBMM TV', 'haber', '720p', ['https://meclistv-live.ercdn.net/meclistv/meclistv.m3u8']),
@@ -67,7 +67,7 @@ CHANNELS = [
     ('HTSporTV.tr', 'HT Spor', 'spor', '1080p', ['https://ciner.daioncdn.net/ht-spor/ht-spor.m3u8?app=web']),
     ('FIFAPlus.uk', 'FIFA+', 'spor', '720p', ['https://a62dad94.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWV1X0ZJRkFQbHVzRW5nbGlzaF9ITFM/playlist.m3u8']),
 
-    ('RedBullTV.at', 'Red Bull TV', 'spor', 'HD', ['https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8']),
+    ('RedBullTV.at', 'Red Bull TV', 'spor', '1080p', ['https://shls-live-enc.edgenextcdn.net/out/v1/ad35123d4ad041068bce26ae67ee3180/index.m3u8']),
     # Live during events and marathons; otherwise their newest video plays.
     ('Olympics.ch', 'Olympics', 'spor', 'HD', ['yt:UCTl3QQTvqHFjurroKxexy2Q']),
     ('WWE.us', 'WWE', 'spor', 'HD', ['yt:UCJ5v_MCY6GNUBTO8-D3XoAg']),
@@ -173,7 +173,7 @@ def _proxies_for(url):
     if not LIVETV_PROXY or not url or url.startswith('yt:'):
         return None
     h = urlsplit(url).hostname or ''
-    if any(d in h for d in ('medya.trt.com.tr', 'daioncdn.net', 'ercdn.net')):
+    if any(d in h for d in ('medya.trt.com.tr', 'daioncdn.net', 'ercdn.net', 'lg.mncdn.com')):
         return {'http': LIVETV_PROXY, 'https': LIVETV_PROXY}
     return None
 _lock = threading.Lock()

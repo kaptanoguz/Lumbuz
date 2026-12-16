@@ -3661,6 +3661,19 @@ function loadHlsJs() {
 const NATIVE_HLS = () => APPLE || WEBOS;
 const canNative = () => !!lVideo().canPlayType('application/vnd.apple.mpegurl');
 
+function _freshLiveFrame() {
+  const old = $('#l-frame');
+  const f = document.createElement('iframe');
+  f.id = 'l-frame';
+  f.title = old.title || 'Canlı yayın';
+  f.referrerPolicy = 'strict-origin-when-cross-origin';
+  f.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+  f.allowFullscreen = true;
+  f.hidden = true;
+  old.replaceWith(f);
+  return f;
+}
+
 function stopLiveMedia() {
   if (LV.hls) { try { LV.hls.destroy(); } catch {} LV.hls = null; }
   const v = lVideo();
@@ -3668,11 +3681,13 @@ function stopLiveMedia() {
   v.removeAttribute('src');
   try { v.load(); } catch {}
   const f = $('#l-frame');
-  if (!f.hidden) { f.src = 'about:blank'; f.hidden = true; }
+  if (!f.hidden || (f.src && f.src !== 'about:blank')) _freshLiveFrame();
 }
 
 async function openLive(id) {
   ytmStop();
+  const v = lVideo();
+  if (v) { v.muted = false; LV.autoMuted = false; updateLiveVol(); }
   if (!LV.pool.has(id)) await loadLive();
   const ch = liveFind(id);
   if (!ch) return toast(T('Kanal bulunamadı.'));
@@ -3719,14 +3734,15 @@ function tuneLive(ch) {
   clearTimeout(LV.failT);
   $('#lplayer').classList.toggle('yt', !!ch.yt);
   if (ch.yt) {
-    const f = $('#l-frame');
+    const f = _freshLiveFrame();
     f.hidden = false;
+    const orig = `&origin=${encodeURIComponent(location.origin)}`;
     // The current live video by id (looked up by the server) plays on more devices than the by-channel embed.
     // A channel without a 24/7 live stream plays its own videos one after another (ytl: its uploads playlist).
-    f.src = ch.ytl && ch.ytv ? `https://www.youtube.com/embed/${encodeURIComponent(ch.ytv)}?playlist=${encodeURIComponent(ch.ytp || ch.ytv)}&autoplay=1&playsinline=1&rel=0`
-      : ch.ytl ? `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(ch.ytl)}&autoplay=1&playsinline=1&rel=0`
-      : ch.ytv ? `https://www.youtube.com/embed/${encodeURIComponent(ch.ytv)}?autoplay=1&playsinline=1&rel=0`
-      : `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(ch.yt)}&autoplay=1&playsinline=1&rel=0`;
+    f.src = ch.ytl && ch.ytv ? `https://www.youtube.com/embed/${encodeURIComponent(ch.ytv)}?playlist=${encodeURIComponent(ch.ytp || ch.ytv)}&autoplay=1&playsinline=1&rel=0${orig}`
+      : ch.ytl ? `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(ch.ytl)}&autoplay=1&playsinline=1&rel=0${orig}`
+      : ch.ytv ? `https://www.youtube.com/embed/${encodeURIComponent(ch.ytv)}?autoplay=1&playsinline=1&rel=0${orig}`
+      : `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(ch.yt)}&autoplay=1&playsinline=1&rel=0${orig}`;
     f.onload = () => { if (seq === LV.seq) $('#l-loading').classList.add('off'); };
     return;
   }
@@ -3763,7 +3779,12 @@ function liveAttempt(ch, tries, i, seq) {
   LV.failT = setTimeout(next, 20000);  // nothing on screen after 20 s: try the next way
   v.onplaying = () => { if (seq === LV.seq) { clearTimeout(LV.failT); $('#l-loading').classList.add('off'); audioFocus.hold(); } };
   v.onerror = () => next();
-  const start = () => v.play().catch(() => { v.muted = true; updateLiveVol(); v.play().catch(() => {}); });
+  if (LV.autoMuted) { v.muted = false; LV.autoMuted = false; updateLiveVol(); }
+  const start = () => v.play().then(() => { LV.autoMuted = false; }).catch(() => {
+    v.muted = true; LV.autoMuted = true; updateLiveVol();
+    toast(T('Tarayıcı sesi engelledi — açmak için ses düğmesine basın'), 3000);
+    v.play().catch(() => {});
+  });
   if (mode === 'native') {
     v.src = url;
     start();
@@ -3834,9 +3855,14 @@ function liveNumber(d) {
 function updateLiveVol() { $('#l-volicon').setAttribute('href', lVideo().muted ? '#i-mute' : '#i-vol'); }
 
 function liveAction(a) {
-  if (a === 'close') return back();
+  if (a === 'close') {
+    const idx = stack.findIndex(x => x.name === 'lplayer');
+    if (idx >= 0) { const steps = stack.length - idx; return history.go(-steps); }
+    closeLiveNow();
+    return;
+  }
   if (a === 'list') return LV.list ? closeLiveList() : openLiveList();
-  if (a === 'mute') { const v = lVideo(); v.muted = !v.muted; return updateLiveVol(); }
+  if (a === 'mute') { const v = lVideo(); v.muted = !v.muted; LV.autoMuted = false; return updateLiveVol(); }
   if (a === 'fullscreen') {
     const el = $('#lplayer'), v = lVideo();
     // iPhone Safari can't put a page element in full screen, only the video itself (its own player).
