@@ -382,6 +382,67 @@ class AuditIntegrationTests(unittest.TestCase):
         self.assertEqual(_anchor('/mnt/disk/Diziler/Show/S01E01.mkv'), '/mnt/disk')
         self.assertEqual(_anchor('/run/media/oguz/Backup/a.mkv'), '/run/media/oguz/Backup')
 
+    def test_nosubs_lang_filter(self):
+        entries = [
+            {'kind': 'movie', 'id': 1, 'title': 'Has TR', 'year': '2024', 'path': '/a.mkv'},
+            {'kind': 'movie', 'id': 2, 'title': 'Only EN', 'year': '2024', 'path': '/b.mkv'},
+            {'kind': 'movie', 'id': 3, 'title': 'Embedded TR', 'year': '2024', 'path': '/c.mkv'},
+        ]
+
+        def sidecar(path):
+            if path == '/a.mkv':
+                return [{'lang': 'tur', 'label': 'Türkçe'}]
+            if path == '/b.mkv':
+                return [{'lang': 'en', 'label': 'English'}]
+            return []
+
+        def probe(path):
+            if path == '/c.mkv':
+                return [{'lang': 'turkish'}]
+            return [{'lang': 'eng'}]
+
+        out = videos_without_subtitles(entries, sidecar, probe_streams=probe, lang='tr')
+        self.assertEqual([item['id'] for item in out], [2])
+        self.assertEqual(out[0]['missing_lang'], 'tr')
+
+    def test_tmdb_finds_season_end_and_missing_aired_season(self):
+        root = tempfile.mkdtemp()
+        open(os.path.join(root, 'e1.mkv'), 'w').close()
+        movies = []
+        series = [_series(1, 'Show', tmdb_id=999)]
+        episodes = [
+            _episode(1, 1, 'Show', 1, 1, os.path.join(root, 'e1.mkv')),
+            _episode(2, 1, 'Show', 1, 2, os.path.join(root, 'e2.mkv')),
+        ]
+        db = self._db(root, movies, series, episodes)
+
+        def fake_tmdb(path, **_kw):
+            if path == '/tv/999':
+                return {'seasons': [
+                    {'season_number': 1, 'air_date': '2020-01-01'},
+                    {'season_number': 2, 'air_date': '2021-01-01'},
+                    {'season_number': 3, 'air_date': '2099-01-01'},
+                ]}
+            if path == '/tv/999/season/1':
+                return {'episodes': [
+                    {'episode_number': 1, 'air_date': '2020-01-01'},
+                    {'episode_number': 2, 'air_date': '2020-01-08'},
+                    {'episode_number': 3, 'air_date': '2020-01-15'},
+                    {'episode_number': 4, 'air_date': '2099-01-01'},
+                ]}
+            if path == '/tv/999/season/2':
+                return {'episodes': [
+                    {'episode_number': 1, 'air_date': '2021-01-01'},
+                ]}
+            return None
+
+        result = audit('missing', db_path=db, tmdb=True, fetch_tmdb=fake_tmdb)
+        self.assertTrue(result['ok'])
+        self.assertEqual(len(result['missing']), 1)
+        show = result['missing'][0]
+        self.assertEqual(show['seasons'][0]['missing'], [3])
+        self.assertEqual(show['missing_seasons'], [2])
+
 
 if __name__ == '__main__':
     unittest.main()

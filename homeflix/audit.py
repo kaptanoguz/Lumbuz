@@ -43,6 +43,7 @@ A later ``/health`` page can call :func:`audit` and render the dict it returns.
 """
 
 import argparse
+from datetime import date
 import json
 import os
 import re
@@ -75,21 +76,25 @@ _EPISODE_FIELDS = ('id', 'series_id', 'series_name', 'season', 'episode', 'title
 _MOUNT_MARKERS = {'media', 'mnt', 'volumes'}
 
 
-def audit(report='all', db_path=None, probe_embedded=False, sidecar=None, probe_streams=None, stat_size=None):
+def audit(report='all', db_path=None, probe_embedded=False, lang=None, tmdb=False,
+          sidecar=None, probe_streams=None, stat_size=None, fetch_tmdb=None):
     """Run one or all reports. Returns a plain dict and writes nothing.
 
     ``report`` is ``missing``, ``dupes``, ``nosubs``, or ``all``.
     ``probe_embedded`` checks subtitle streams inside the file with ffprobe.
-    ``sidecar``, ``probe_streams``, and ``stat_size`` override the filesystem
-    helpers (used by tests); leave them None for the real library.
+    ``lang`` filters ``nosubs`` to files missing a subtitle in that language (e.g. ``tr``).
+    ``tmdb`` checks aired episodes from TMDb so season-end gaps are also reported.
+    ``sidecar``, ``probe_streams``, ``stat_size``, and ``fetch_tmdb`` override the
+    I/O helpers (used by tests); leave them None for the real library.
     """
     report = (report or 'all').lower()
     if report not in REPORTS:
         raise ValueError(f'unknown report {report!r}; expected one of {REPORTS}')
+    norm_lang = _norm_lang(lang) if lang else None
     if db_path is None:
         db_path = _default_db_path()
     db_path = os.path.abspath(db_path)
-    base = _empty_result(db_path, probe_embedded)
+    base = _empty_result(db_path, probe_embedded, lang=norm_lang, tmdb=bool(tmdb))
     if not os.path.isfile(db_path):
         base['reason'] = 'no-database'
         base['notes'].append(f'No library database at {db_path}; nothing to audit.')
@@ -125,7 +130,11 @@ def audit(report='all', db_path=None, probe_embedded=False, sidecar=None, probe_
     want_nosubs = report in ('nosubs', 'all')
 
     if want_missing:
-        base['missing'] = missing_episodes(episodes, series)
+        aired_map = None
+        if tmdb:
+            aired_map, tmdb_notes = _fetch_aired_map(series, fetch_tmdb)
+            base['notes'].extend(tmdb_notes)
+        base['missing'] = missing_episodes(episodes, series, aired_by_tmdb=aired_map)
     if want_dupes:
         sized = _with_disk_size(movies, episodes, available, drive_on, stat_size)
         base['dupes'] = duplicate_groups(sized['movies'], sized['episodes'], series)
@@ -136,12 +145,13 @@ def audit(report='all', db_path=None, probe_embedded=False, sidecar=None, probe_
             entries = _existing_entries(movies, episodes, series, available)
             base['nosubs_skipped'] = (len(movies) + len(episodes)) - len(entries)
             if probe_embedded and probe_streams is None:
-                probe_streams, probe_note = _default_probe()
+                probe_streams, probe_note = _default_probe(norm_lang)
                 if probe_note:
                     base['notes'].append(probe_note)
             if sidecar is None:
                 sidecar = _default_sidecar
-            base['nosubs'] = videos_without_subtitles(entries, sidecar, probe_streams if probe_embedded else None)
+            base['nosubs'] = videos_without_subtitles(
+                entries, sidecar, probe_streams if probe_embedded else None, lang=norm_lang)
             if not probe_embedded:
                 base['notes'].append(
                     'Embedded subtitle streams are not stored in the database and were not probed; '
@@ -149,13 +159,14 @@ def audit(report='all', db_path=None, probe_embedded=False, sidecar=None, probe_
     return base
 
 
-def missing_episodes(episodes, series):
+def missing_episodes(episodes, series, aired_by_tmdb=None):
     """Gaps in season/episode numbers already stored for each series.
 
     ``series`` maps series id to a row (``title``, ``display_title``, ``year``,
     ``tmdb_id``). Series that share a TMDb id are combined. Returns a list of
     shows that are missing at least one season or episode number between the
-    lowest and highest number present. Season 0 and extras are ignored.
+    lowest and highest number present (or any aired episode in ``aired_by_tmdb``
+    when provided). Season 0 and extras are ignored.
     """
     grouped = defaultdict(list)
     meta = {}
@@ -182,10 +193,19 @@ def missing_episodes(episodes, series):
         by_season = defaultdict(set)
         for season, number in pairs:
             by_season[season].add(number)
+        info = meta[key]
+        aired_seasons = (aired_by_tmdb or {}).get(info['tmdb_id']) if info['tmdb_id'] else None
         seasons_out = []
+        all_seasons = sorted(set(by_season) | set(aired_seasons or ()))
         for season in sorted(by_season):
             have = sorted(by_season[season])
-            missing = _holes(have)
+            aired = sorted(aired_seasons[season]) if aired_seasons and season in aired_seasons else None
+            if aired:
+                missing = sorted(set(aired) - set(have))
+                suspicious = len(aired) > SUSPICIOUS_EPISODE_SPAN or (have[-1] - have[0]) > SUSPICIOUS_EPISODE_SPAN
+            else:
+                missing = _holes(have)
+                suspicious = (have[-1] - have[0]) > SUSPICIOUS_EPISODE_SPAN
             if not missing:
                 continue
             seasons_out.append({
@@ -194,13 +214,15 @@ def missing_episodes(episodes, series):
                 'missing': missing[:MISSING_LIST_CAP],
                 'missing_count': len(missing),
                 'truncated': len(missing) > MISSING_LIST_CAP,
-                'suspicious': (have[-1] - have[0]) > SUSPICIOUS_EPISODE_SPAN,
+                'suspicious': suspicious,
             })
         have_seasons = sorted(by_season)
-        missing_seasons = _holes(have_seasons)
+        if aired_seasons:
+            missing_seasons = sorted(s for s in all_seasons if s not in by_season)
+        else:
+            missing_seasons = _holes(have_seasons)
         if not seasons_out and not missing_seasons:
             continue
-        info = meta[key]
         shows.append({
             'series_ids': sorted(info['series_ids']),
             'title': info['titles'][0] if info['titles'] else '',
@@ -227,35 +249,40 @@ def duplicate_groups(movies, episodes, series):
     }
 
 
-def videos_without_subtitles(entries, sidecar, probe_streams=None):
-    """Entries with no sidecar subtitle.
+def videos_without_subtitles(entries, sidecar, probe_streams=None, lang=None):
+    """Entries with no sidecar subtitle (or none in ``lang`` when specified).
 
-    ``sidecar(path)`` is true when a subtitle file is found (the real
-    implementation is ``subtitles.local_subtitles``). ``probe_streams(path)``
-    returns True/False/None for an embedded subtitle stream. None means the
-    stream list is unknown; the file stays in the list with ``embedded`` null
-    when the sidecar is also missing. Files with an embedded stream are left out.
+    ``sidecar(path)`` is true (or a list of subtitle dicts) when a subtitle file
+    is found (the real implementation is ``subtitles.local_subtitles``).
+    ``probe_streams(path)`` returns True/False/None (or a list of stream dicts)
+    for an embedded subtitle stream. None means the stream list is unknown; the
+    file stays in the list with ``embedded`` null when the sidecar is also
+    missing. Files with a matching embedded stream are left out.
     """
+    norm_lang = _norm_lang(lang) if lang else None
     found = []
     for entry in entries:
         path = entry.get('path') or ''
         try:
-            has_sidecar = bool(sidecar(path))
+            sidecar_res = sidecar(path)
         except OSError:
             continue
-        if has_sidecar:
+        if _has_sub_match(sidecar_res, norm_lang):
             continue
         embedded = None
         if probe_streams is not None:
             try:
-                embedded = probe_streams(path)
+                probe_res = probe_streams(path)
             except OSError:
-                embedded = None
-            if embedded is True:
+                probe_res = None
+            if _has_sub_match(probe_res, norm_lang):
                 continue
+            embedded = False if probe_res is False or isinstance(probe_res, (list, tuple)) else None
         item = dict(entry)
         item['sidecar'] = False
-        item['embedded'] = False if embedded is False else None
+        item['embedded'] = embedded
+        if norm_lang:
+            item['missing_lang'] = norm_lang
         found.append(item)
     found.sort(key=lambda item: (
         item.get('kind') or '',
@@ -285,7 +312,8 @@ def format_report(result):
         lines += ['', 'Duplicates']
         lines.extend(_format_dupes(dupes))
     if result.get('nosubs') is not None:
-        lines += ['', 'No subtitles ({})'.format(len(result['nosubs']))]
+        lang_tag = f", lang={result['lang']}" if result.get('lang') else ''
+        lines += ['', f"No subtitles ({len(result['nosubs'])}{lang_tag})"]
         lines.extend(_format_nosubs(result['nosubs']))
         skipped = result.get('nosubs_skipped') or 0
         if skipped:
@@ -304,9 +332,13 @@ def main(argv=None):
     parser.add_argument('--json', action='store_true', help='Print the report dict as JSON.')
     parser.add_argument('--probe', action='store_true',
                         help='For nosubs, also check embedded subtitle streams with ffprobe.')
+    parser.add_argument('--lang', help='For nosubs, require a subtitle in this language (e.g. tr).')
+    parser.add_argument('--tmdb', action='store_true',
+                        help='For missing, also compare against aired episodes on TMDb.')
     parser.add_argument('--db', help='Path to homeflix.db. Defaults to the app data directory.')
     args = parser.parse_args(argv)
-    result = audit(report=args.report, db_path=args.db, probe_embedded=args.probe)
+    result = audit(report=args.report, db_path=args.db, probe_embedded=args.probe,
+                   lang=args.lang, tmdb=args.tmdb)
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
@@ -331,7 +363,7 @@ def _connect_readonly(path):
     return conn
 
 
-def _empty_result(db_path, probe_embedded):
+def _empty_result(db_path, probe_embedded, lang=None, tmdb=False):
     return {
         'ok': False,
         'reason': None,
@@ -339,6 +371,8 @@ def _empty_result(db_path, probe_embedded):
         'db_path': db_path,
         'drive_available': False,
         'probe_embedded': bool(probe_embedded),
+        'lang': lang,
+        'tmdb': bool(tmdb),
         'counts': {'movies': 0, 'episodes': 0, 'series': 0},
         'missing': None,
         'dupes': None,
@@ -858,7 +892,81 @@ def _default_sidecar(path):
     return local_subtitles(path)
 
 
-def _default_probe():
+_LANG_ALIASES = {
+    'tr': 'tr', 'tur': 'tr', 'turkish': 'tr', 'turkce': 'tr', 'türkçe': 'tr',
+    'en': 'en', 'eng': 'en', 'english': 'en', 'ingilizce': 'en',
+}
+
+
+def _norm_lang(value):
+    s = (value or '').strip().lower()
+    if not s:
+        return ''
+    return _LANG_ALIASES.get(s) or _LANG_ALIASES.get(fold(s)) or s
+
+
+def _has_sub_match(res, norm_lang):
+    if res is None or res is False:
+        return False
+    if isinstance(res, bool):
+        return res if not norm_lang else False
+    if isinstance(res, (list, tuple)):
+        if not norm_lang:
+            return bool(res)
+        return any(_norm_lang((s or {}).get('lang')) == norm_lang for s in res)
+    return bool(res)
+
+
+def _fetch_aired_map(series, fetch_tmdb=None):
+    if fetch_tmdb is None:
+        try:
+            from . import config, metadata
+        except Exception as exc:
+            return {}, [f'TMDb lookup is unavailable ({exc}).']
+        if not getattr(config, 'TMDB_KEY', ''):
+            return {}, ['TMDb key is not configured; falling back to database-only episode gaps.']
+        fetch_tmdb = metadata.tmdb
+
+    tmdb_ids = sorted({_int(row.get('tmdb_id')) for row in series.values() if _int(row.get('tmdb_id'))})
+    today = date.today().isoformat()
+    aired_map = {}
+    failed = 0
+    for tid in tmdb_ids:
+        try:
+            show = fetch_tmdb(f'/tv/{tid}', language='en-US')
+        except Exception:
+            failed += 1
+            continue
+        if not show:
+            continue
+        season_nums = sorted({
+            _int(s.get('season_number'))
+            for s in (show.get('seasons') or [])
+            if _int(s.get('season_number')) and _int(s.get('season_number')) > 0
+            and (not s.get('air_date') or s.get('air_date') <= today)
+        })
+        by_season = {}
+        for snum in season_nums:
+            try:
+                sdata = fetch_tmdb(f'/tv/{tid}/season/{snum}', language='en-US')
+            except Exception:
+                failed += 1
+                continue
+            eps = set()
+            for ep in (sdata or {}).get('episodes') or []:
+                ad = ep.get('air_date') or ''
+                enum = _int(ep.get('episode_number'))
+                if ad and ad <= today and enum and enum > 0:
+                    eps.add(enum)
+            if eps:
+                by_season[snum] = eps
+        if by_season:
+            aired_map[tid] = by_season
+    notes = [f'TMDb lookup failed for {failed} request(s); partial results shown.'] if failed else []
+    return aired_map, notes
+
+
+def _default_probe(lang=None):
     try:
         from .media import probe
     except Exception as exc:
@@ -871,7 +979,10 @@ def _default_probe():
             return None
         if not info.get('video') and not info.get('duration') and not info.get('audio'):
             return None
-        return bool(info.get('subs'))
+        subs = info.get('subs') or []
+        if lang:
+            return any(_norm_lang(s.get('lang')) == lang for s in subs)
+        return bool(subs)
 
     return probe_streams, None
 

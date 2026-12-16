@@ -124,15 +124,15 @@ Lumbuz uses port 5000. If something else on your computer already uses it, pick 
 
 `python -m homeflix.audit` reads the library database (`homeflix.db`) and reports three things, without scanning the disks again and without changing any file or database row:
 
-- **missing** — episode numbers that fall in a hole in a season you already have (1, 2, 4 means 3 is missing), and season numbers with the same kind of hole. Extras and season 0 are ignored.
+- **missing** — episode numbers that fall in a hole in a season you already have (1, 2, 4 means 3 is missing), and season numbers with the same kind of hole. Extras and season 0 are ignored. Add `--tmdb` to also compare against aired episodes on TMDb (finds missing episodes at the end of a season).
 - **dupes** — the same movie (title and year, or the same TMDb id) or the same episode (series + SxxEyy) stored as more than one file. Runtime and file size only change how confident the match is.
-- **nosubs** — videos with no subtitle file beside them and none in a `Subs/` folder (the same rules playback uses). Add `--probe` to also ignore files that already have a subtitle track inside them.
+- **nosubs** — videos with no subtitle file beside them and none in a `Subs/` folder (the same rules playback uses). Add `--probe` to also ignore files that already have a subtitle track inside them, and `--lang tr` to require a specific language.
 
 ```bash
 python -m homeflix.audit                 # all three, as text
-python -m homeflix.audit missing
+python -m homeflix.audit missing --tmdb
 python -m homeflix.audit dupes --json
-python -m homeflix.audit nosubs --probe
+python -m homeflix.audit nosubs --probe --lang tr
 ```
 
 If the movie and series folders are not plugged in, the command still exits normally. It reports gaps and duplicates from the database and skips the subtitle check, which would have to open the files. The functions behind the command (`homeflix.audit.audit` and the report helpers) return plain dicts and lists, for a health page to render later.
