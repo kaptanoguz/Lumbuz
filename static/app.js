@@ -1422,6 +1422,7 @@ async function settingsAction(a) {
   else if (a === 'audit-tmdb') { return loadAudit({ tmdb: true }); }
   else if (a === 'audit-tr') { return loadAudit({ lang: ST_AUDIT.lang === 'tr' ? '' : 'tr' }); }
   else if (a === 'audit-probe') { return loadAudit({ probe: !ST_AUDIT.probe }); }
+  else if (a === 'audit-dl') { return auditDownload(a); }
   pollStatus(true);
 }
 
@@ -1473,23 +1474,58 @@ function auditHtml() {
   </div>`;
   const loadingHint = ST_AUDIT.loading ? `<div class="st-wait"><div class="spin"></div></div>` : '';
   const missRows = miss.length
-    ? miss.slice(0, 40).map(show => {
+    ? miss.slice(0, 40).map((show, idx) => {
         const parts = [];
         for (const s of show.seasons || []) parts.push(`S${String(s.season).padStart(2, '0')}: ${s.missing.slice(0, 10).join(', ')}${s.missing.length > 10 ? '…' : ''}`);
         if ((show.missing_seasons || []).length) parts.push(`${T('Eksik sezon')}: ${show.missing_seasons.join(', ')}`);
-        return stRow({ ic: 'series', title: esc(show.title || '—'), sub: esc(parts.join(' · ')), value: show.year ? esc(show.year) : '' });
+        const canDl = (show.seasons || []).length > 0;
+        return stRow({
+          ic: 'series',
+          title: esc(show.title || '—') + (show.year ? ` (${esc(show.year)})` : ''),
+          sub: esc(parts.join(' · ')),
+          value: canDl ? T('İndir') : '',
+          attrs: canDl ? `data-audit-dl="${idx}"` : 'disabled',
+          end: canDl ? icon('download', 'st-end') : '',
+        });
       }).join('')
     : stHint(T('Eksik bölüm bulunamadı.'));
   const dupeRows = (dupesM.length || dupesE.length)
     ? [
-        ...dupesM.slice(0, 30).map(g => stRow({ ic: 'movies', title: `${esc(g.title)}${g.year ? ` (${esc(g.year)})` : ''}`, sub: esc(g.files.map(f => `${f.path}${f.size ? ' · ' + fmtAuditSize(f.size) : ''}`).join(' | ')), value: esc(g.confidence) })),
-        ...dupesE.slice(0, 30).map(g => stRow({ ic: 'series', title: `${esc(g.series)} ${esc(g.code)}`, sub: esc(g.files.map(f => `${f.path}${f.size ? ' · ' + fmtAuditSize(f.size) : ''}`).join(' | ')), value: esc(g.confidence) })),
+        ...dupesM.slice(0, 30).flatMap(g => [
+          stHint(`${esc(g.title)}${g.year ? ` (${esc(g.year)})` : ''} — ${esc(g.confidence)}`),
+          ...g.files.map(f => stRow({
+            ic: 'movies',
+            title: `<span class="st-mono">${esc(f.path)}</span>`,
+            sub: esc(f.size ? fmtAuditSize(f.size) : ''),
+            value: T('Sil'),
+            attrs: `data-audit-del="movie:${f.id}" data-audit-path="${esc(f.path)}"`,
+            end: icon('x', 'st-end'),
+          })),
+        ]),
+        ...dupesE.slice(0, 30).flatMap(g => [
+          stHint(`${esc(g.series)} ${esc(g.code)} — ${esc(g.confidence)}`),
+          ...g.files.map(f => stRow({
+            ic: 'series',
+            title: `<span class="st-mono">${esc(f.path)}</span>`,
+            sub: esc(f.size ? fmtAuditSize(f.size) : ''),
+            value: T('Sil'),
+            attrs: `data-audit-del="episode:${f.id}" data-audit-path="${esc(f.path)}"`,
+            end: icon('x', 'st-end'),
+          })),
+        ]),
       ].join('')
     : stHint(T('Çift kayıt bulunamadı.'));
   const nosubRows = !d.drive_available
     ? stHint(T('Medya klasörleri bağlı olmadığı için altyazı dosya kontrolü atlandı.'))
     : (nosubs.length
-        ? nosubs.slice(0, 50).map(it => stRow({ ic: it.kind === 'episode' ? 'series' : 'movies', title: esc(it.kind === 'episode' ? `${it.series || it.title} ${it.code || ''}` : `${it.title}${it.year ? ` (${it.year})` : ''}`), sub: esc(it.path) })).join('')
+        ? nosubs.slice(0, 50).map(it => stRow({
+            ic: it.kind === 'episode' ? 'series' : 'movies',
+            title: esc(it.kind === 'episode' ? `${it.series || it.title} ${it.code || ''}` : `${it.title}${it.year ? ` (${it.year})` : ''}`),
+            sub: esc(it.path),
+            value: T('Altyazı Ara'),
+            attrs: `data-audit-sub="${it.kind}:${it.id}"`,
+            end: icon('cc', 'st-end'),
+          })).join('')
           + (nosubs.length > 50 ? stHint(T('İlk 50 kayıt gösteriliyor (toplam {n}).', { n: nosubs.length })) : '')
         : stHint(T('Altyazısız video bulunamadı.')));
   const notes = (d.notes || []).map(n => stHint(esc(n))).join('');
@@ -1498,6 +1534,35 @@ function auditHtml() {
     ${stGroup(`${T('Çift Kayıtlar')} (${dupesM.length + dupesE.length})`)}${dupeRows}
     ${stGroup(`${T('Altyazısız Videolar')}${ST_AUDIT.lang ? ` (${ST_AUDIT.lang})` : ''}`)}${nosubRows}
     ${notes}`;
+}
+
+async function auditDownload(idx) {
+  const show = (ST_AUDIT.data?.missing || [])[+idx];
+  if (!show) return;
+  toast(T('Compass’ta aranıyor…'));
+  try {
+    const r = await api.post('/api/audit/download', { tmdb_id: show.tmdb_id, title: show.title, seasons: show.seasons });
+    if (r.sent) toast(T('{n} bölüm Compass’a gönderildi', { n: r.sent }));
+    else toast(T('Uygun kaynak bulunamadı'));
+  } catch { toast(T('İndirme gönderilemedi')); }
+}
+async function auditDeleteFile(spec, path) {
+  const [kind, id] = spec.split(':');
+  if (!confirm(T('{p} dosyası diskten ve kütüphaneden kalıcı olarak silinsin mi?', { p: path }))) return;
+  try {
+    await api.post('/api/audit/delete_file', { kind, id: +id, path });
+    toast(T('Dosya silindi'));
+    loadAudit();
+  } catch (e) { toast(e?.message || T('Silinemedi')); }
+}
+async function auditFindSub(spec) {
+  const [kind, id] = spec.split(':');
+  toast(T('Türkçe altyazı aranıyor…'));
+  try {
+    await api.post('/api/audit/subtitle', { kind, id: +id });
+    toast(T('Altyazı indirildi'));
+    loadAudit();
+  } catch { toast(T('Uygun Türkçe altyazı bulunamadı')); }
 }
 
 /* ================================================================ status polling */
@@ -3964,6 +4029,9 @@ document.addEventListener('click', async e => {
     if (a === 'clips-shuffle-artist') return playClips(shuffle(CL.lists.artist || []), 0);
     return settingsAction(a);
   }
+  const adl = t.closest('[data-audit-dl]'); if (adl) return auditDownload(adl.dataset.auditDl);
+  const adel = t.closest('[data-audit-del]'); if (adel) return auditDeleteFile(adel.dataset.auditDel, adel.dataset.auditPath);
+  const asub = t.closest('[data-audit-sub]'); if (asub) return auditFindSub(asub.dataset.auditSub);
   if (t.hasAttribute('data-dismiss')) return t.closest('#detail') ? closeDetail() : back();
 });
 

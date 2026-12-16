@@ -1100,6 +1100,100 @@ def api_audit():
         return jsonify({'error': str(e)}), 400
 
 
+@app.route('/api/audit/download', methods=['POST'])
+def api_audit_download():
+    if not is_local_request():
+        abort(403)
+    d = request.get_json(force=True, silent=True) or {}
+    tmdb_id = d.get('tmdb_id')
+    title = (d.get('title') or '').strip()
+    seasons = d.get('seasons') or []
+    names = []
+    if tmdb_id:
+        try:
+            td = metadata.tmdb(f"/tv/{int(tmdb_id)}", language='en-US') or {}
+            names = [n for n in dict.fromkeys([td.get('name') or '', td.get('original_name') or '', title]) if n]
+        except Exception:
+            pass
+    if not names and title:
+        names = [title]
+    if not names or not seasons:
+        return jsonify({'error': 'Eksik bilgi'}), 400
+    sent, failed = 0, []
+    for s_item in seasons:
+        s = int(s_item.get('season') or 0)
+        eps = sorted({int(e) for e in (s_item.get('missing') or []) if int(e) > 0})
+        if s <= 0 or not eps:
+            continue
+        left = list(eps)
+        if len(eps) >= tracker.PACK_MIN:
+            try:
+                pick = tracker._search_pick(names, s)
+                if pick:
+                    tracker._send(pick)
+                    if tmdb_id:
+                        tracker._mark(int(tmdb_id), s, eps, pick['title'])
+                    sent += len(eps)
+                    left = []
+            except Exception as ex:
+                failed.append(f"S{s:02d}: {ex}")
+        for e in left:
+            try:
+                pick = tracker._search_pick(names, s, e)
+                if pick:
+                    tracker._send(pick)
+                    if tmdb_id:
+                        tracker._mark(int(tmdb_id), s, [e], pick['title'])
+                    sent += 1
+                else:
+                    failed.append(f"S{s:02d}E{e:02d}")
+            except Exception as ex:
+                failed.append(f"S{s:02d}E{e:02d}: {ex}")
+    return jsonify({'ok': True, 'sent': sent, 'failed': failed})
+
+
+@app.route('/api/audit/delete_file', methods=['POST'])
+def api_audit_delete_file():
+    if not is_local_request():
+        abort(403)
+    d = request.get_json(force=True, silent=True) or {}
+    kind = d.get('kind')
+    iid = d.get('id')
+    path = d.get('path') or ''
+    if kind not in ('movie', 'episode') or not iid or not path:
+        return jsonify({'error': 'Geçersiz istek'}), 400
+    table = 'movies' if kind == 'movie' else 'episodes'
+    with session() as c:
+        row = c.execute(f"SELECT id, path FROM {table} WHERE id = ? AND path = ?", (int(iid), path)).fetchone()
+    if not row:
+        return jsonify({'error': 'Kayıt veritabanında bulunamadı'}), 404
+    if os.path.exists(path):
+        try:
+            os.remove(path)
+        except OSError as e:
+            return jsonify({'error': f'Diskten silinemedi (salt okunur olabilir): {e}'}), 400
+    with session() as c:
+        c.execute(f"DELETE FROM {table} WHERE id = ? AND path = ?", (int(iid), path))
+    return jsonify({'ok': True})
+
+
+@app.route('/api/audit/subtitle', methods=['POST'])
+def api_audit_subtitle():
+    if not is_local_request():
+        abort(403)
+    d = request.get_json(force=True, silent=True) or {}
+    kind = 'm' if d.get('kind') == 'movie' else 'e'
+    iid = int(d.get('id') or 0)
+    if not iid:
+        return jsonify({'error': 'Geçersiz istek'}), 400
+    path = media_path(kind, iid)
+    query, ids = sub_lookup(kind, iid)
+    found = subtitles.auto_turkish(path, ids, query)
+    if not found:
+        return jsonify({'ok': False, 'error': 'Uygun Türkçe altyazı bulunamadı'}), 404
+    return jsonify({'ok': True})
+
+
 @app.route('/api/follows', methods=['GET', 'POST'])
 def api_follows():
     admin = is_local_request()
