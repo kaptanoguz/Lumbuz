@@ -1168,10 +1168,25 @@ def api_audit_delete_file():
     if not row:
         return jsonify({'error': 'Kayıt veritabanında bulunamadı'}), 404
     if os.path.exists(path):
-        try:
-            os.remove(path)
-        except OSError as e:
-            return jsonify({'error': f'Diskten silinemedi (salt okunur olabilir): {e}'}), 400
+        drive_prefix = '/srv/lumbuz/Drive/'
+        rclone_conf = '/etc/lumbuz/rclone-drive.conf'
+        if path.startswith(drive_prefix) and os.path.exists(rclone_conf):
+            rel = path[len(drive_prefix):].lstrip('/')
+            try:
+                res = subprocess.run(
+                    ['rclone', 'deletefile', f'lumbuzdrive:Lumbuz/{rel}', '--config', rclone_conf],
+                    capture_output=True, text=True, timeout=30,
+                )
+            except Exception as e:
+                return jsonify({'error': f'Drive üzerinden silinemedi: {e}'}), 400
+            if res.returncode != 0:
+                msg = (res.stderr or res.stdout or '').strip()[:160] or 'rclone hatası'
+                return jsonify({'error': f'Drive üzerinden silinemedi: {msg}'}), 400
+        else:
+            try:
+                os.remove(path)
+            except OSError as e:
+                return jsonify({'error': f'Diskten silinemedi: {e}'}), 400
     with session() as c:
         c.execute(f"DELETE FROM {table} WHERE id = ? AND path = ?", (int(iid), path))
     return jsonify({'ok': True})

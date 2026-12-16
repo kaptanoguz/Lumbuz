@@ -1550,7 +1550,13 @@ async function auditDeleteFile(spec, path) {
   const [kind, id] = spec.split(':');
   if (!confirm(T('{p} dosyası diskten ve kütüphaneden kalıcı olarak silinsin mi?', { p: path }))) return;
   try {
-    await api.post('/api/audit/delete_file', { kind, id: +id, path });
+    const res = await fetch('/api/audit/delete_file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, id: +id, path }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) { toast(j.error || T('Silinemedi ({n})', { n: res.status })); return; }
     toast(T('Dosya silindi'));
     loadAudit();
   } catch (e) { toast(e?.message || T('Silinemedi')); }
