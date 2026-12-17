@@ -1623,6 +1623,26 @@ const TESLA = /Tesla\//.test(UA);
 // below what car speakers play at that pitch, which keeps the browser "playing" through those gaps. Every start
 // (open, resume, channel change, recovery from a stall) still plays a fresh clip element on top, a new request the
 // car obeys if the radio came back anyway; the old element stops once the new one runs, so there is never a gap.
+const screenWake = (() => {
+  let lock = null, pending = false;
+  const active = () => (P.open && !V().paused) || OP.open || LV.open;
+  async function hold() {
+    if (lock || pending || document.hidden || !('wakeLock' in navigator)) return;
+    pending = true;
+    try {
+      const l = await navigator.wakeLock.request('screen');
+      if (!active()) { try { await l.release(); } catch {} return; }
+      lock = l;
+      l.addEventListener('release', () => { if (lock === l) lock = null; });
+    } catch {} finally { pending = false; }
+  }
+  function release() {
+    if (lock) { const l = lock; lock = null; try { l.release(); } catch {} }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && active()) hold(); });
+  return { hold, release };
+})();
+
 const audioFocus = (() => {
   let a = null, url = '', at = 0;
   const clip = () => {
@@ -1638,6 +1658,7 @@ const audioFocus = (() => {
   const stop = x => { try { x.pause(); x.removeAttribute('src'); x.load(); } catch {} };
   return {
     hold() {
+      screenWake.hold();
       if (!TESLA) return;
       if (a && !a.paused && Date.now() - at < 1500) return;  // play(), play and playing events come together
       try {
@@ -1651,6 +1672,7 @@ const audioFocus = (() => {
     },
     // Only once every player is closed: then the radio may come back.
     release() {
+      if (!P.open && !OP.open && !LV.open) screenWake.release();
       if (!a || P.open || OP.open || LV.open) return;
       stop(a);
       a = null;
@@ -2407,7 +2429,7 @@ function wirePlayer() {
     $('#p-playicon').setAttribute('href', '#i-pause'); hidePauseInfo(); showUI(); mState('playing');
   });
   v.addEventListener('pause', () => {
-    if (P.open) mState('paused');
+    if (P.open) { mState('paused'); screenWake.release(); }
     $('#p-playicon').setAttribute('href', '#i-play'); showUI(); savePosition();
     clearTimeout(P.pauseT); P.pauseT = setTimeout(showPauseInfo, 900);
   });
