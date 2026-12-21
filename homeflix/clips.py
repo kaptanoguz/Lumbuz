@@ -236,30 +236,95 @@ def reset_failed():
 
 
 # ---------------------------------------------------------------- yt-dlp integration (Categories, Search, Stream, Download)
+import datetime as _datetime
 import json as _json
+import random as _random
 import shutil as _shutil
 import sys as _sys
 
 _yt_cat_cache = {}       # category -> {"at": ts, "items": [...]}
+_yt_cat_rot = {}         # category -> rotation counter
+_yt_recent_vids = {}     # category -> list of last top-10 video IDs
+_yt_cat_lock = threading.Lock()
 _yt_stream_cache = {}
 _yt_downloads = {}       # vid -> {"vid", "title", "artist", "status", "error"}
-_YT_CAT_TTL = 7200
+_YT_CAT_TTL = 1800
 _YT_STREAM_TTL = 900
 
+_TR_MONTHS = (
+    "", "ocak", "şubat", "mart", "nisan", "mayıs", "haziran",
+    "temmuz", "ağustos", "eylül", "ekim", "kasım", "aralık",
+)
+
 YT_CATEGORIES = {
-    "trend": ("Güncel Trendler", "ytsearch24:türkçe yeni müzik klipleri 2026 official video"),
-    "pop": ("Türkçe Pop", "ytsearch24:türkçe pop hit şarkılar official music video"),
-    "rap": ("Türkçe Rap", "ytsearch24:türkçe rap hit klipler official video"),
-    "rock": ("Rock & Alternatif", "ytsearch24:türkçe rock alternatif müzik klip"),
-    "global": ("Global Hit", "ytsearch24:global top hits 2026 official music video"),
-    "nostalgia": ("90'lar & 2000'ler", "ytsearch24:90lar 2000ler türkçe pop klipler"),
-    "energize": ("Enerjik", "ytsearch24:enerjik hareketli türkçe yabancı hit şarkılar"),
-    "workout": ("Antrenman", "ytsearch24:workout gym motivation music hits"),
-    "chill": ("Rahatla", "ytsearch24:chill lofi akustik türkçe rahatlatıcı şarkılar"),
-    "party": ("Parti", "ytsearch24:club party dance hits music video"),
-    "romance": ("Romantik", "ytsearch24:türkçe slow romantik aşk şarkıları klip"),
-    "focus": ("Odaklan", "ytsearch24:focus instrumental ambient study music"),
+    "trend": ("Güncel Trendler", [
+        "https://www.youtube.com/results?search_query=t%C3%BCrk%C3%A7e+official+music+video+klip&sp=CAMSBAgEEAE%3D",
+        "ytsearch24:türkçe yeni şarkılar {month} {year} official video",
+        "ytsearch24:netd müzik yeni klipler {year} official video",
+        "ytsearch24:türkiye trend müzik klipleri {year} official music video",
+    ]),
+    "global": ("Global Hit", [
+        "https://www.youtube.com/playlist?list=PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i",
+        "https://www.youtube.com/results?search_query=official+music+video+pop+hits&sp=CAMSBAgEEAE%3D",
+        "ytsearch24:billboard top hits {year} official music video",
+        "ytsearch24:new music friday global hits {year} official video",
+    ]),
+    "pop": ("Türkçe Pop", [
+        "ytsearch24:türkçe pop hit şarkılar {year} official music video",
+        "ytsearch24:en çok dinlenen türkçe pop klipler {year}",
+        "ytsearch24:türkçe pop yaz kış hitleri official video",
+    ]),
+    "rap": ("Türkçe Rap", [
+        "ytsearch24:türkçe rap yeni klipler {year} official video",
+        "ytsearch24:türkçe hip hop hit şarkılar {year}",
+        "ytsearch24:en iyi türkçe rap şarkıları official music video",
+    ]),
+    "rock": ("Rock & Alternatif", [
+        "ytsearch24:türkçe rock alternatif müzik klip {year}",
+        "ytsearch24:türkçe alternatif rock yeni şarkılar official video",
+        "ytsearch24:en iyi türkçe rock şarkıları klip",
+    ]),
+    "nostalgia": ("90'lar & 2000'ler", [
+        "ytsearch24:90lar türkçe pop klipler official video",
+        "ytsearch24:2000ler türkçe pop unutulmaz şarkılar klip",
+        "ytsearch24:nostalji türkçe hit klipler 90lar 2000ler",
+    ]),
+    "energize": ("Enerjik", [
+        "ytsearch24:enerjik hareketli türkçe hit şarkılar {year}",
+        "ytsearch24:upbeat dance pop hits {year} official music video",
+        "ytsearch24:hareketli pop dans klipleri official video",
+    ]),
+    "workout": ("Antrenman", [
+        "ytsearch24:workout gym motivation music hits {year}",
+        "ytsearch24:high energy cardio running music video",
+        "ytsearch24:spor antrenman gaza getiren şarkılar",
+    ]),
+    "chill": ("Rahatla", [
+        "ytsearch24:chill akustik türkçe rahatlatıcı şarkılar",
+        "ytsearch24:indie chill acoustic songs official video",
+        "ytsearch24:lofi chill beats music session",
+    ]),
+    "party": ("Parti", [
+        "ytsearch24:club party dance hits {year} music video",
+        "ytsearch24:electronic dance festival hits official video",
+        "ytsearch24:türkçe remix club parti şarkıları",
+    ]),
+    "romance": ("Romantik", [
+        "ytsearch24:türkçe slow romantik aşk şarkıları {year} klip",
+        "ytsearch24:duygusal türkçe akustik aşk şarkıları official video",
+        "ytsearch24:romantic love ballads official music video",
+    ]),
+    "focus": ("Odaklan", [
+        "ytsearch24:focus instrumental ambient study music",
+        "ytsearch24:deep focus piano classical music",
+        "ytsearch24:lofi hip hop study beats mix",
+    ]),
 }
+
+
+def _format_yt_target(target):
+    today = _datetime.date.today()
+    return target.format(year=today.year, month=_TR_MONTHS[today.month])
 
 
 def _ytdlp_bin():
@@ -326,17 +391,52 @@ def _run_yt_query(target, limit=24, filter_music_len=False):
 def yt_trending(category="trend", force=False):
     cat = category if category in YT_CATEGORIES else "trend"
     now = time.time()
-    hit = _yt_cat_cache.get(cat)
-    if not force and hit and hit["items"] and now - hit["at"] < _YT_CAT_TTL:
-        return hit["items"]
-    _, target = YT_CATEGORIES[cat]
-    try:
-        items = _run_yt_query(target, limit=24, filter_music_len=True)
-        if items:
-            _yt_cat_cache[cat] = {"at": now, "items": items}
-        return items or (hit["items"] if hit else [])
-    except Exception:
+    with _yt_cat_lock:
+        hit = _yt_cat_cache.get(cat)
+        if not force and hit and hit["items"] and now - hit["at"] < _YT_CAT_TTL:
+            return hit["items"]
+        rot = _yt_cat_rot.get(cat, 0)
+        _yt_cat_rot[cat] = rot + 1
+        recent_top = set(_yt_recent_vids.get(cat, ()))
+
+    _, pool = YT_CATEGORIES[cat]
+    if isinstance(pool, str):
+        pool = [pool]
+    n = len(pool)
+    ordered_sources = [pool[(rot + i) % n] for i in range(n)]
+
+    merged = []
+    seen = set()
+    for i, raw_target in enumerate(ordered_sources):
+        if i >= 2 or len(merged) >= 14:
+            break
+        target = _format_yt_target(raw_target)
+        limit = 60 if "playlist?list=" in target else 30
+        if target.startswith("ytsearch"):
+            target = target.replace("ytsearch24:", "ytsearch30:", 1)
+        try:
+            batch = _run_yt_query(target, limit=limit, filter_music_len=True)
+        except Exception:
+            continue
+        for item in batch:
+            if item["vid"] not in seen:
+                seen.add(item["vid"])
+                merged.append(item)
+
+    if not merged:
         return hit["items"] if hit else []
+
+    # Prioritize fresh tracks not in previous top-10, shuffled for variety on every refresh.
+    fresh = [x for x in merged if x["vid"] not in recent_top]
+    repeated = [x for x in merged if x["vid"] in recent_top]
+    _random.shuffle(fresh)
+    _random.shuffle(repeated)
+    items = (fresh + repeated)[:28]
+
+    with _yt_cat_lock:
+        _yt_recent_vids[cat] = [x["vid"] for x in items[:10]]
+        _yt_cat_cache[cat] = {"at": now, "items": items}
+    return items
 
 
 def yt_search(query):
