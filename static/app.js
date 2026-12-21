@@ -162,7 +162,7 @@ function posterCard(it, { caption = false, current = false } = {}) {
 }
 
 function continueCard(c) {
-  if (c.kind === 'om' || c.kind === 'oe') return onlineContinueCard(c);
+  if (c.kind === 'om' || c.kind === 'oe') return '';
   const series = c.kind === 'e' ? S.byKey.get('s:' + c.sid) : null;
   const movie = c.kind === 'm' ? S.movieToTitle.get(c.id) : null;
   const src = series ? (series.bd ? img('s', series.id, 'backdrop', 640) : series.ph ? img('s', series.id, 'poster', 342) : '')
@@ -392,6 +392,7 @@ function renderKids() {
 
 // Online site: kids' films and series from the Online catalog under the library's own.
 async function onlineKids() {
+  return;
   if (!OL.kids) {
     try { OL.kids = (await api.get('/api/online/kids')).rows; } catch { return; }
   }
@@ -427,8 +428,7 @@ function renderList() {
 
 function route() {
   const [view, arg] = (location.hash.slice(1) || 'home').split('/');
-  S.view = ['home', 'movies', 'series', 'collections', 'kids', 'list', 'online', 'live', 'clips'].includes(view) ? view : 'home';
-  if (MERGED && S.view === 'online') S.view = 'movies';
+  S.view = ['home', 'movies', 'series', 'collections', 'kids', 'list', 'live', 'clips'].includes(view) ? view : 'home';
   document.body.dataset.view = S.view;
   if (S.view !== 'clips') ytmStop();
   if ((S.view === 'movies' || S.view === 'series')) S.browse[S.view].genre = arg ? decodeURIComponent(arg) : '';
@@ -2741,6 +2741,7 @@ function onlineContinueCard(c) {
 
 /* ---------------- online rows under the library (online site) */
 function onlineBrowse(kind) {
+  return;
   const box = $('#online-browse');
   if (!box) return;
   if (!OL.home) {
@@ -2763,6 +2764,7 @@ function onlineBrowse(kind) {
 const colPart = d => { const o = onlineItem(d); return localOf(o) || o; };
 
 async function onlineCollections() {
+  return;
   const box = $('#online-cols');
   if (!box) return;
   if (!OL.colsLoaded) {
@@ -2862,6 +2864,7 @@ async function onlinePageSearch(q) {
 
 // The search overlay also lists online matches under the library's.
 function searchOnline(q) {
+  return;
   clearTimeout(OL.searchT);
   if (q.trim().length < 2) return;
   OL.searchT = setTimeout(async () => {

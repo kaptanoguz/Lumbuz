@@ -82,7 +82,7 @@ def main():
         return
     metadata.start()
     threading.Thread(target=startup_jobs, daemon=True).start()
-    threading.Thread(target=online.warm_loop, daemon=True).start()
+    # Online tab disabled: skip online.warm_loop background warming
     threading.Thread(target=livetv.warm_loop, daemon=True).start()
     threading.Thread(target=clipmeta.worker, daemon=True).start()
     discovery.start(PORT)

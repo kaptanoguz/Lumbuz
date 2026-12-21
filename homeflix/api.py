@@ -129,7 +129,7 @@ def finish(response):
     if p == '/' or p.startswith('/api/'):
         response.headers['Cache-Control'] = 'no-store'
     elif p.startswith('/img/') and response.status_code == 200:
-        response.headers['Cache-Control'] = 'public, max-age=86400'
+        response.headers['Cache-Control'] = 'public, max-age=0, must-revalidate'
     elif p.startswith('/static/'):
         response.headers['Cache-Control'] = 'no-cache'
     if (response.mimetype in ('application/json', 'text/vtt', 'text/html', 'text/css', 'application/javascript',
@@ -987,13 +987,7 @@ def subs_download():
 # ---------------------------------------------------------------- online (TMDb catalog, frameXTV player)
 
 def _online(fn, *args):
-    try:
-        data = fn(*args, request_lang())
-    except online.Unavailable as e:
-        return jsonify({'error': str(e)}), 503
-    if data is None:
-        abort(404)
-    return jsonify(data)
+    abort(404)
 
 
 @app.route('/api/online/home')
@@ -1018,8 +1012,7 @@ def api_online_search():
 
 @app.route('/api/online/title/<kind>/<int:tm>')
 def api_online_title(kind, tm):
-    if kind not in ('m', 's'):
-        abort(404)
+    abort(404)
     try:
         data = online.title(kind, tm, request_lang())
     except online.Unavailable as e:
