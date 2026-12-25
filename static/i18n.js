@@ -252,7 +252,7 @@ const EN = {
   'Listede canlı kanal bulunamadı.': 'No live channels were found in the list.',
   'Bu adres bir Xtream Codes sunucusu değil.': 'This address is not an Xtream Codes server.',
   'Kanal listesi okunamadı.': 'Could not read the channel list.', 'Geçersiz liste türü.': 'Invalid list type.',
-  'Ulusal': 'National', 'Haber': 'News', 'Spor': 'Sports', 'Belgesel': 'Documentary', 'Çocuk': 'Kids', 'Müzik': 'Music', 'Dünya': 'World',
+  'Ulusal': 'National', 'Haber': 'News', 'Spor': 'Sports', 'Eğlence': 'Entertainment', 'Belgesel': 'Documentary', 'Çocuk': 'Kids', 'Müzik': 'Music', 'Dünya': 'World',
 
   // random movie, misc
   'Rastgele film ayarlarına uyan film yok. Ayarlar’dan seçimleri genişletin.': 'No movie matches the random movie settings. Widen them in Settings.',

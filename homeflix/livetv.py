@@ -19,7 +19,7 @@ import requests
 from .config import IMAGES_DIR, USER_AGENT
 
 # Category ids and the names shown on the chips, in chip order.
-CATEGORIES = [('ulusal', 'Ulusal'), ('haber', 'Haber'), ('spor', 'Spor'), ('belgesel', 'Belgesel'),
+CATEGORIES = [('ulusal', 'Ulusal'), ('haber', 'Haber'), ('spor', 'Spor'), ('eglence', 'Eğlence'), ('belgesel', 'Belgesel'),
               ('cocuk', 'Çocuk'), ('muzik', 'Müzik'), ('dunya', 'Dünya')]
 
 # id (iptv-org channel id, used for the logo), name, category, quality label, stream URLs (first that works wins),
@@ -77,6 +77,12 @@ CHANNELS = [
     ('Olympics.ch', 'Olympics', 'spor', 'HD', ['yt:UCTl3QQTvqHFjurroKxexy2Q']),
     ('WWE.us', 'WWE', 'spor', 'HD', ['yt:UCJ5v_MCY6GNUBTO8-D3XoAg']),
     ('UFC.us', 'UFC', 'spor', 'HD', ['yt:UCvgfXK4nTYKudb0rFR6noLA']),
+
+    ('BeastGames.us', 'Beast Games', 'eglence', 'HD', ['yt:UC4-79UOlP48-QNGgCko5p2g#uploads']),
+    ('TheVoice.us', 'The Voice', 'eglence', 'HD', ['yt:UCpdK1NLHxEUGXc1gq2NxkTw#uploads']),
+    ('AmericasGotTalent.us', "America's Got Talent", 'eglence', 'HD', ['yt:UCT2X19JJaJGUN7mrYuImANQ#uploads']),
+    ('YetenekSizsiniz.tr', 'Yetenek Sizsiniz Türkiye', 'eglence', 'HD', ['yt:UCoHeCV5EjtRQ80U1u1w6ZRQ']),
+    ('GuldurGuldur.tr', 'Güldür Güldür Show', 'eglence', 'HD', ['yt:UCdlEXiVLTEvA280oyMvr8Kw']),
 
     ('TRTBelgesel.tr', 'TRT Belgesel', 'belgesel', '720p', ['https://tv-trtbelgesel-dai.medya.trt.com.tr/master.m3u8',
                                                             'https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8'], 'tr'),
